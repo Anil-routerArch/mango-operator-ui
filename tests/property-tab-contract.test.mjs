@@ -78,6 +78,26 @@ test('PropertyPortfolio.tsx decouples structural tree loading from portfolio ope
   );
 });
 
+test('Property refresh and scope mutations keep Map data synchronized', () => {
+  const portfolioContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
+    'utf-8'
+  );
+  const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
+
+  assert.ok(
+    portfolioContent.includes('refetch: refetchMap') &&
+      /const handleRefresh = \(\) => \{[\s\S]*?refetchTree\(\);[\s\S]*?refetchPortfolio\(\);[\s\S]*?refetchMap\(\);[\s\S]*?\};/.test(portfolioContent),
+    'the main Property refresh action must refresh Tree, Portfolio, and Map queries'
+  );
+  const mapInvalidations = apiContent.match(/invalidateQueries\(\{ queryKey: \['property-map'\] \}\)/g) || [];
+  assert.equal(
+    mapInvalidations.length,
+    3,
+    'create, update, and delete scope mutations must each invalidate Property Map data'
+  );
+});
+
 test('property tree normalization removes embedded Device identity collections', () => {
   const propertiesApiPath = path.join(ROOT_DIR, 'src', 'api', 'properties.ts');
   const content = fs.readFileSync(propertiesApiPath, 'utf-8');

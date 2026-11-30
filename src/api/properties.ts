@@ -577,6 +577,7 @@ export const useCreateScope = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['property-tree'] });
       queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['property-map'] });
       queryClient.invalidateQueries({ queryKey: ['entities'] });
       queryClient.invalidateQueries({ queryKey: ['venues'] });
     },
@@ -594,6 +595,7 @@ export const useUpdateScope = () => {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['property-tree'] });
       queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['property-map'] });
       queryClient.invalidateQueries({ queryKey: ['scope-details', variables.type, variables.id] });
       queryClient.invalidateQueries({ queryKey: ['scope-overview', variables.type, variables.id] });
     },
@@ -616,6 +618,7 @@ export const useDeleteScope = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['property-tree'] });
       queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
+      queryClient.invalidateQueries({ queryKey: ['property-map'] });
       queryClient.invalidateQueries({ queryKey: ['entities'] });
       queryClient.invalidateQueries({ queryKey: ['venues'] });
     },

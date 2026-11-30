@@ -372,7 +372,7 @@ export const PropertyPortfolio: React.FC = () => {
   const navigate = useNavigate();
   const { data: treeNodes = [], isLoading: treeLoading, isError: treeError, error: treeErrorObj, refetch: refetchTree } = usePropertyTree();
   const { data: portfolio, isLoading: portfolioLoading, isError: portfolioError, refetch: refetchPortfolio } = usePropertyPortfolio(!treeLoading && !treeError);
-  const { data: propertyMap } = usePropertyMap(!treeLoading && !treeError);
+  const { data: propertyMap, refetch: refetchMap } = usePropertyMap(!treeLoading && !treeError);
   // Subscribe to real-time events for all authorized devices in the portfolio
   useDeviceEventsStream(ALL_DEVICES_WILDCARD);
   const [query, setQuery] = useState('');
@@ -424,6 +424,7 @@ export const PropertyPortfolio: React.FC = () => {
   const handleRefresh = () => {
     refetchTree();
     refetchPortfolio();
+    refetchMap();
   };
 
   const isInitialLoading = treeLoading && nodes.length === 0;
