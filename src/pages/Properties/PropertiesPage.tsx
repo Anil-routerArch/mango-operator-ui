@@ -14,7 +14,6 @@ import { ScopeDevicesTab } from './components/ScopeDevicesTab';
 import { ScopeConfigurationsTab } from './components/ScopeConfigurationsTab';
 import { ScopeDetailsTab } from './components/ScopeDetailsTab';
 import { ScopeEditorModal } from './components/ScopeEditorModal';
-import { ScopeMonitoringTab } from './components/monitoring/ScopeMonitoringTab';
 import { collectScopeIds, findTreeNode, flattenTree, getPropertyLifecycleKind } from './propertyUtils';
 
 const findPath = (nodes: PropertyTreeNode[], type?: PropertyScopeType, id?: string, path: PropertyTreeNode[] = []): PropertyTreeNode[] => {
@@ -27,7 +26,7 @@ const findPath = (nodes: PropertyTreeNode[], type?: PropertyScopeType, id?: stri
   return [];
 };
 
-const validTabs: PropertyTab[] = ['overview', 'scopes', 'devices', 'configurations', 'details', 'monitoring'];
+const validTabs: PropertyTab[] = ['overview', 'scopes', 'devices', 'configurations', 'details'];
 
 export const PropertiesPage: React.FC = () => {
   const navigate = useNavigate();
@@ -48,10 +47,7 @@ export const PropertiesPage: React.FC = () => {
 
   if (!params.scopeType && !params.scopeId) return <PropertyPortfolio />;
   if (!scopeType || !scopeId) return <Navigate to="/properties" replace />;
-  if (
-    !validTabs.includes(params.tab as PropertyTab) ||
-    (scopeType === 'property' && params.tab === 'monitoring')
-  ) {
+  if (!validTabs.includes(params.tab as PropertyTab)) {
     return <Navigate to={`/properties/${scopeType}/${encodeURIComponent(scopeId)}/overview`} replace />;
   }
   if (isLoading) return <Flex minH="430px" align="center" justify="center"><Spinner /></Flex>;
@@ -77,11 +73,6 @@ export const PropertiesPage: React.FC = () => {
       if (selected.type === 'venue') {
         refreshes.push(queryClient.invalidateQueries({ queryKey: ['available-venue-locations', selected.id] }));
       }
-    } else if (activeTab === 'monitoring' && selected.type === 'venue') {
-      refreshes.push(
-        queryClient.invalidateQueries({ queryKey: ['venue-monitoring', selected.id] }),
-        queryClient.invalidateQueries({ queryKey: ['venue-monitoring-clients', selected.id] })
-      );
     }
     await Promise.all(refreshes);
   };
@@ -106,7 +97,6 @@ export const PropertiesPage: React.FC = () => {
     {activeTab === 'overview' && <ScopeOverviewTab type={selected.type} id={selected.id} onOpenScope={(type, id) => open(type, id)} />}
     {activeTab === 'scopes' && <ScopeChildrenTab type={selected.type} id={selected.id} onOpen={(type, id) => open(type, id)} />}
     {activeTab === 'devices' && <ScopeDevicesTab key={`${selected.type}-${selected.id}`} type={selected.type} id={selected.id} venueOptions={venueOptions} />}
-    {activeTab === 'monitoring' && selected.type === 'venue' && <ScopeMonitoringTab key={selected.id} venueId={selected.id} venueName={selected.name} />}
     {activeTab === 'configurations' && <ScopeConfigurationsTab scopeIds={collectScopeIds(selected)} selectedId={selected.id} />}
     {activeTab === 'details' && <ScopeDetailsTab key={`${selected.type}-${selected.id}`} type={selected.type} id={selected.id} ownerPropertyId={[...path].reverse().find((node) => node.type === 'property')?.id || ''} onDeleted={() => navigate('/properties')} />}
     {createType && <ScopeEditorModal selected={selected} initialType={createType} contextual onClose={() => setCreateType(undefined)} onCreated={(type, id) => { setCreateType(undefined); refetch(); open(type, id, 'details'); }} />}
