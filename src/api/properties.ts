@@ -317,6 +317,7 @@ export const usePropertyMap = (enabled = true) =>
       return data;
     },
     staleTime: 30_000,
+    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : false),
     retry: 1,
     enabled,
   });
@@ -331,6 +332,7 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
     },
     enabled: Boolean(type && id),
     staleTime: 30_000,
+    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : false),
   });
 
 export const useScopedDevices = (
@@ -351,6 +353,10 @@ export const useScopedDevices = (
     enabled: Boolean(type && id),
     placeholderData: (previous) => previous,
     staleTime: 30_000,
+    refetchInterval: (query) => {
+      if (query.state.data?.dataQuality?.state === 'stale') return 2500;
+      return filters.attention ? 15_000 : false;
+    },
   });
 
 export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>

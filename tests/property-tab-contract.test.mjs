@@ -46,6 +46,7 @@ test('properties.ts declares factual numeric availability counts in ScopeSummary
 test('PropertyPortfolio.tsx decouples structural tree loading from portfolio operational stats', () => {
   const portfolioPath = path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx');
   const content = fs.readFileSync(portfolioPath, 'utf-8');
+  const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
 
   assert.ok(
     content.includes('usePropertyTree()') && content.includes('usePropertyPortfolio('),
@@ -73,8 +74,8 @@ test('PropertyPortfolio.tsx decouples structural tree loading from portfolio ope
     'PropertyPortfolio must render partial status warning'
   );
   assert.ok(
-    content.includes("portfolio?.dataQuality?.state === 'stale'") || content.includes("portfolio.dataQuality.state === 'stale'"),
-    'PropertyPortfolio must handle stale status silently in background'
+    apiContent.includes("query.state.data?.dataQuality?.state === 'stale' ? 2500 : false"),
+    'Property Portfolio must handle stale status through query-managed background refresh'
   );
 });
 
@@ -95,6 +96,33 @@ test('Property refresh and scope mutations keep Map data synchronized', () => {
     mapInvalidations.length,
     3,
     'create, update, and delete scope mutations must each invalidate Property Map data'
+  );
+});
+
+test('all Property operational queries retry only while backend data is stale', () => {
+  const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
+  const portfolioContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
+    'utf-8'
+  );
+  const staleIntervals = apiContent.match(
+    /refetchInterval: \(query\) => \(query\.state\.data\?\.dataQuality\?\.state === 'stale' \? 2500 : false\)/g
+  ) || [];
+
+  assert.equal(
+    staleIntervals.length,
+    3,
+    'Portfolio, Map, and Overview queries must recover stale snapshots without polling complete data'
+  );
+  assert.ok(
+    apiContent.includes("if (query.state.data?.dataQuality?.state === 'stale') return 2500;") &&
+      apiContent.includes('return filters.attention ? 15_000 : false;'),
+    'scoped Devices must prioritize stale recovery and poll fresh data only while an attention filter is active'
+  );
+  assert.equal(
+    portfolioContent.includes("portfolio?.dataQuality?.state === 'stale'") && portfolioContent.includes('setTimeout('),
+    false,
+    'PropertyPortfolio must not duplicate the query hook stale-refresh timer'
   );
 });
 

@@ -411,16 +411,6 @@ export const PropertyPortfolio: React.FC = () => {
     row?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [selected, viewMode]);
 
-  // Silently refresh in background when operational data is stale
-  useEffect(() => {
-    if (portfolio?.dataQuality?.state === 'stale') {
-      const timer = setTimeout(() => {
-        refetchPortfolio();
-      }, 2500);
-      return () => clearTimeout(timer);
-    }
-  }, [portfolio?.dataQuality?.state, refetchPortfolio]);
-
   const handleRefresh = () => {
     refetchTree();
     refetchPortfolio();
