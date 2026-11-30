@@ -14,7 +14,7 @@ const getTimezones = () => {
   return intl.supportedValuesOf?.('timeZone') || ['UTC', 'Asia/Kolkata', 'Europe/London', 'America/New_York', 'America/Los_Angeles'];
 };
 
-export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scopeId: string; ownerPropertyId: string; location?: LocationDetails; onClose: () => void }> = ({ scopeType, scopeId, ownerPropertyId, location, onClose }) => {
+export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scopeId: string; ownerPropertyId: string; location?: LocationDetails; onSaved?: () => void; onClose: () => void }> = ({ scopeType, scopeId, ownerPropertyId, location, onSaved, onClose }) => {
   const saveLocation = useSaveLocation();
   const timezones = useMemo(() => getTimezones(), []);
   const [name, setName] = useState(location?.name || '');
@@ -48,6 +48,7 @@ export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scope
         notes: note.trim() ? [{ note: note.trim() }] : undefined,
       } });
       toaster.create({ title: `Location ${location ? 'updated' : 'created'}`, type: 'success' });
+      onSaved?.();
       onClose();
     } catch (error) {
       if (error instanceof CreatedResourceAssociationError && error.resourceType === 'location') {

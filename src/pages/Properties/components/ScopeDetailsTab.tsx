@@ -38,6 +38,7 @@ export const ScopeDetailsTab: React.FC<{
   const [rcOnly, setRcOnly] = useState('inherit');
   const [firmwareUpgrade, setFirmwareUpgrade] = useState('inherit');
   const [sourceIP, setSourceIP] = useState('');
+  const [draftLocation, setDraftLocation] = useState<string | undefined>();
   const [contactEditor, setContactEditor] = useState<ContactDetails | null | undefined>();
   const [locationEditor, setLocationEditor] = useState<LocationDetails | null | undefined>();
   const [contactEditorOpen, setContactEditorOpen] = useState(false);
@@ -59,7 +60,13 @@ export const ScopeDetailsTab: React.FC<{
     setRcOnly(data.deviceRules?.rcOnly || 'inherit');
     setFirmwareUpgrade(data.deviceRules?.firmwareUpgrade || 'inherit');
     setSourceIP((data.sourceIP || []).join(', '));
+    setDraftLocation(undefined);
     setEditing(true);
+  };
+
+  const cancelEditing = () => {
+    setDraftLocation(undefined);
+    setEditing(false);
   };
 
   const save = async () => {
@@ -76,8 +83,10 @@ export const ScopeDetailsTab: React.FC<{
           // deviceRules as a composite object, so replacing it with only the
           // three visible controls would silently drop vendor extensions.
           deviceRules: { ...(data.deviceRules || {}), rrm, rcOnly, firmwareUpgrade },
+          ...(type === 'venue' && draftLocation !== undefined ? { location: draftLocation } : {}),
         },
       });
+      setDraftLocation(undefined);
       setEditing(false);
       toaster.create({ title: `${type === 'property' ? 'Property' : 'Venue'} updated`, type: 'success' });
     } catch (error) {
@@ -101,18 +110,13 @@ export const ScopeDetailsTab: React.FC<{
     }
   };
 
-  const changeVenueLocation = async (locationId: string) => {
+  const changeVenueLocation = (locationId: string) => {
     if (locationId === '__new__') {
       setLocationEditor(null);
       setLocationEditorOpen(true);
       return;
     }
-    try {
-      await update.mutateAsync({ type: 'venue', id, changes: { location: locationId } });
-      toaster.create({ title: locationId ? 'Venue Location updated' : 'Venue Location cleared', type: 'success' });
-    } catch (error) {
-      toaster.create({ title: 'Could not update Venue Location', description: parseApiError(error, 'OWPROV rejected the Location assignment'), type: 'error' });
-    }
+    setDraftLocation(locationId);
   };
 
   const venueLocationOptions = [...availableVenueLocations];
@@ -125,7 +129,7 @@ export const ScopeDetailsTab: React.FC<{
       <Flex justify="flex-end" gap={2}>
         {editing ? (
           <>
-            <Button variant="outline" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button variant="outline" size="sm" onClick={cancelEditing}>Cancel</Button>
             <Button size="sm" bg={themeColors.brand.primary} color="#fff" disabled={!name.trim() || update.isPending} onClick={save}>
               {update.isPending ? <Spinner size="xs" /> : 'Save changes'}
             </Button>
@@ -145,7 +149,7 @@ export const ScopeDetailsTab: React.FC<{
           <Box p={4}>
             <SimpleGrid columns={{ base: 1, md: 3 }} gap={4} alignItems="start">
               <Box><Text fontSize="11px" fontWeight="600" mb={1}>Name <Text as="span" color="#e11d48">*</Text></Text><Input value={editing ? name : data.name} onChange={(e) => setName(e.target.value)} disabled={!editing} h="38px" borderRadius="11px" /></Box>
-              <Box><Text fontSize="11px" fontWeight="600" mb={1}>Location</Text><Flex align="center" gap={2}><chakra.select value={data.location || ''} onChange={(e) => changeVenueLocation(e.target.value)} disabled={!editing || update.isPending} h="38px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="11px" fontSize="12px"><option value="">None</option><option value="__new__">New Location</option>{venueLocationOptions.length > 0 && <option disabled>──────────</option>}{venueLocationOptions.map((location) => <option key={location.uuid} value={location.uuid}>{location.name}</option>)}</chakra.select><Box color="#3b82f6"><Icon name="globe" size={21} /></Box></Flex></Box>
+              <Box><Text fontSize="11px" fontWeight="600" mb={1}>Location</Text><Flex align="center" gap={2}><chakra.select value={editing ? (draftLocation ?? data.location ?? '') : (data.location ?? '')} onChange={(e) => changeVenueLocation(e.target.value)} disabled={!editing || update.isPending} h="38px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="11px" fontSize="12px"><option value="">None</option><option value="__new__">New Location</option>{venueLocationOptions.length > 0 && <option disabled>──────────</option>}{venueLocationOptions.map((location) => <option key={location.uuid} value={location.uuid}>{location.name}</option>)}</chakra.select><Box color="#3b82f6"><Icon name="globe" size={21} /></Box></Flex></Box>
               <Box><Text fontSize="11px" fontWeight="600" mb={1}>Modified</Text><Text h="38px" display="flex" alignItems="center" fontSize="12px">{formatTimestamp(data.modified)}</Text></Box>
             </SimpleGrid>
             <Box mt={3}><Text fontSize="11px" fontWeight="600" mb={1}>Description</Text><Textarea value={editing ? description : data.description || ''} onChange={(e) => setDescription(e.target.value)} disabled={!editing} rows={3} borderRadius="11px" /></Box>
@@ -197,7 +201,7 @@ export const ScopeDetailsTab: React.FC<{
         </Box>
       </SimpleGrid>
       {contactEditorOpen && <ContactEditorModal scopeType={type} scopeId={id} ownerPropertyId={effectiveOwnerPropertyId} existingContactIds={contactIds} contact={contactEditor || undefined} onClose={() => setContactEditorOpen(false)} />}
-      {locationEditorOpen && <LocationEditorModal scopeType={type} scopeId={id} ownerPropertyId={effectiveOwnerPropertyId} location={locationEditor || undefined} onClose={() => setLocationEditorOpen(false)} />}
+      {locationEditorOpen && <LocationEditorModal scopeType={type} scopeId={id} ownerPropertyId={effectiveOwnerPropertyId} location={locationEditor || undefined} onSaved={() => { if (type === 'venue') setDraftLocation(undefined); void refetch(); }} onClose={() => setLocationEditorOpen(false)} />}
     </VStack>
   );
 };

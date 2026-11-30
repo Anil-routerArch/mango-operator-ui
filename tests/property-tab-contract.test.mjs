@@ -267,6 +267,28 @@ test('scope edits preserve unknown OWPROV deviceRules', () => {
   );
 });
 
+test('Venue Location changes remain draft until the Venue form is saved', () => {
+  const detailsContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeDetailsTab.tsx'),
+    'utf-8'
+  );
+  const locationEditorContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'LocationEditorModal.tsx'),
+    'utf-8'
+  );
+
+  assert.ok(detailsContent.includes('const [draftLocation, setDraftLocation]'));
+  assert.ok(detailsContent.includes("setDraftLocation(locationId)"));
+  assert.ok(detailsContent.includes("draftLocation !== undefined ? { location: draftLocation } : {}"));
+  assert.ok(detailsContent.includes('onClick={cancelEditing}'));
+  assert.ok(
+    !detailsContent.includes("update.mutateAsync({ type: 'venue', id, changes: { location: locationId } })"),
+    'selecting an existing Location must not persist before Save changes is clicked'
+  );
+  assert.ok(locationEditorContent.includes('onSaved?.()'));
+  assert.ok(detailsContent.includes("if (type === 'venue') setDraftLocation(undefined)"));
+});
+
 test('client.ts clears query cache on session teardown and logout (PVT-059)', () => {
   const clientPath = path.join(ROOT_DIR, 'src', 'api', 'client.ts');
   const content = fs.readFileSync(clientPath, 'utf-8');
