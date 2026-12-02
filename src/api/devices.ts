@@ -452,6 +452,10 @@ export const useDeviceEventsStream = (serials: string[]) => {
             queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
             queryClient.invalidateQueries({ queryKey: ['scope-overview'] });
             queryClient.invalidateQueries({ queryKey: ['scope-devices'] });
+            void queryClient.invalidateQueries(
+              { queryKey: ['property-map'], refetchType: 'active' },
+              { cancelRefetch: false }
+            );
             return;
           }
 

@@ -530,3 +530,18 @@ test('Portfolio metrics distinguish complete, partial, stale, unavailable, and r
     'operational summaries must come only from the usable portfolio response'
   );
 });
+
+test('WebSocket handshake reconciles active property-map queries on connect and reconnect (Finding 6)', () => {
+  const devicesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
+  const handshakeMatch = devicesApi.match(/if \(data\.success\) \{[\s\S]*?return;\s*\}/);
+
+  assert.ok(handshakeMatch, 'Expected WebSocket welcome handshake handler');
+  const handshakeBody = handshakeMatch[0];
+  assert.ok(handshakeBody.includes("queryKey: ['property-portfolio']"));
+  assert.ok(handshakeBody.includes("queryKey: ['scope-overview']"));
+  assert.ok(handshakeBody.includes("queryKey: ['scope-devices']"));
+  assert.match(
+    handshakeBody,
+    /invalidateQueries\(\s*\{\s*queryKey:\s*\['property-map'\],\s*refetchType:\s*'active'\s*\},\s*\{\s*cancelRefetch:\s*false\s*\}\s*\)/
+  );
+});
