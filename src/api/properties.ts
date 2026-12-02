@@ -67,6 +67,19 @@ export interface DataQuality {
   errors?: Array<{ source?: string; code?: string; retryable?: boolean }>;
 }
 
+export const isInventoryAuthoritative = (quality?: DataQuality): boolean => {
+  if (!quality || quality.state === 'unavailable') {
+    return false;
+  }
+  if (typeof quality.authoritativeCounts?.inventory === 'boolean') {
+    return quality.authoritativeCounts.inventory;
+  }
+  if (quality.errors?.some((err) => err.source === 'owprov')) {
+    return false;
+  }
+  return quality.state === 'complete' && !quality.partial;
+};
+
 export interface ScopeOverview {
   id: string;
   type: PropertyScopeType;
@@ -332,7 +345,7 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
     },
     enabled: Boolean(type && id),
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : false),
+    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000),
   });
 
 export const useScopedDevices = (
@@ -354,8 +367,9 @@ export const useScopedDevices = (
     placeholderData: (previous) => previous,
     staleTime: 30_000,
     refetchInterval: (query) => {
-      if (query.state.data?.dataQuality?.state === 'stale') return 2500;
-      return filters.attention ? 15_000 : false;
+      const data = query.state.data;
+      if (data?.dataQuality?.state === 'stale') return 2500;
+      return filters.attention || filters.availability || (data && data.totalPages > 1) ? 15_000 : false;
     },
   });
 

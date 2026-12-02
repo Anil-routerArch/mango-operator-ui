@@ -3,7 +3,7 @@ import { Box, Button, Flex, Input, SimpleGrid, Spinner, Text, VStack, chakra } f
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { ALL_DEVICES_WILDCARD, useScopedDevices, useDeviceEventsStream, type PropertyScopeType } from '@/api';
+import { useScopedDevices, useDeviceEventsStream, type PropertyScopeType } from '@/api';
 import { AvailabilityDot } from './ScopeStatus';
 import { PropertyMetricCard } from './PropertyMetricCard';
 
@@ -49,9 +49,8 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
     }
   }, [data?.totalPages, isPlaceholderData, pageIndex]);
 
-  // Subscribe to all authorized devices so transitions into/out of filtered
-  // pages (including empty filtered views and other pages) still trigger refresh.
-  useDeviceEventsStream(ALL_DEVICES_WILDCARD);
+  const currentSerials = React.useMemo(() => (data?.devices || []).map((d) => d.serialNumber), [data?.devices]);
+  useDeviceEventsStream(currentSerials);
 
   const authoritativeEmpty = data?.totalCount === 0;
 

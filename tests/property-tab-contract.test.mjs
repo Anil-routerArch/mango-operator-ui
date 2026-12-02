@@ -111,13 +111,17 @@ test('all Property operational queries retry only while backend data is stale', 
 
   assert.equal(
     staleIntervals.length,
-    3,
-    'Portfolio, Map, and Overview queries must recover stale snapshots without polling complete data'
+    2,
+    'Portfolio and Map queries must recover stale snapshots without polling complete data'
   );
   assert.ok(
-    apiContent.includes("if (query.state.data?.dataQuality?.state === 'stale') return 2500;") &&
-      apiContent.includes('return filters.attention ? 15_000 : false;'),
-    'scoped Devices must prioritize stale recovery and poll fresh data only while an attention filter is active'
+    apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000)"),
+    'useScopeOverview must use bounded periodic polling (15s) and fast stale recovery (2.5s) instead of wildcard WebSockets'
+  );
+  assert.ok(
+    apiContent.includes("if (data?.dataQuality?.state === 'stale') return 2500;") &&
+      apiContent.includes('return filters.attention || filters.availability || (data && data.totalPages > 1) ? 15_000 : false;'),
+    'scoped Devices must prioritize stale recovery and poll fresh data only when filtered or multi-page'
   );
   assert.equal(
     portfolioContent.includes("portfolio?.dataQuality?.state === 'stale'") && portfolioContent.includes('setTimeout('),
@@ -376,7 +380,7 @@ test('Property overview lists factual offline and low-sanity Devices needing att
   assert.ok(devicesApi.includes("sanity: typeof event.sanity === 'number' ? event.sanity : undefined"));
 });
 
-test('ScopeDevicesTab subscribes beyond visible rows and keeps filtered caches consistent', () => {
+test('ScopeDevicesTab uses currentSerials with filtered/paginated polling and keeps filtered caches consistent', () => {
   const devicesTab = fs.readFileSync(
     path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeDevicesTab.tsx'),
     'utf-8'
@@ -388,20 +392,12 @@ test('ScopeDevicesTab subscribes beyond visible rows and keeps filtered caches c
   const devicesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
 
   assert.ok(
-    devicesTab.includes('useDeviceEventsStream(ALL_DEVICES_WILDCARD)'),
-    'ScopeDevicesTab must subscribe with ALL_DEVICES_WILDCARD so empty or paginated filtered lists still receive transitions'
+    devicesTab.includes('useDeviceEventsStream(currentSerials)'),
+    'ScopeDevicesTab must subscribe only to current page serials to stay safe up to 50k devices'
   );
   assert.ok(
-    !devicesTab.includes('useDeviceEventsStream(currentSerials)'),
-    'ScopeDevicesTab must not restrict WebSocket subscriptions to current page serials'
-  );
-  assert.ok(
-    overviewTab.includes('useDeviceEventsStream(ALL_DEVICES_WILDCARD)'),
-    'ScopeOverviewTab must subscribe to real-time device events when mounted directly'
-  );
-  assert.ok(
-    devicesApi.includes("export const ALL_DEVICES_WILDCARD = ['*']"),
-    'devices.ts must export ALL_DEVICES_WILDCARD'
+    !devicesTab.includes('ALL_DEVICES_WILDCARD') && !overviewTab.includes('ALL_DEVICES_WILDCARD'),
+    'ScopeDevicesTab and ScopeOverviewTab must not subscribe with wildcard * across 50k devices'
   );
   assert.ok(
     devicesApi.includes('!filters?.availability && !filters?.attention'),
@@ -411,4 +407,59 @@ test('ScopeDevicesTab subscribes beyond visible rows and keeps filtered caches c
     devicesApi.includes('scheduleAttentionDevicesRefresh'),
     'healthcheck events must trigger refresh for attention-filtered scope-devices queries'
   );
+});
+
+test('Map and portfolio preserve unknown counts, data quality, affected-Device states, and search completeness (Finding 9)', () => {
+  const propertiesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
+  const mapContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyTreeMap.tsx'),
+    'utf-8'
+  );
+  const portfolioContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
+    'utf-8'
+  );
+
+  // Conservative authoritative inventory check: requires explicit inventory authority or complete non-partial state,
+  // and rejects missing, unavailable, partial, stale, or OWPROV-error inventory by default.
+  assert.ok(propertiesApi.includes('export const isInventoryAuthoritative'));
+  assert.ok(propertiesApi.includes("err.source === 'owprov'"));
+  assert.ok(propertiesApi.includes("return quality.state === 'complete' && !quality.partial;"));
+
+  // Map never computes fallback counts from partial devices or ?? 0, and synthetic root never sums child counts.
+  assert.ok(mapContent.includes('deviceCount: number | null;'));
+  assert.ok(!mapContent.includes('countDevices('));
+  assert.ok(!mapContent.includes('pNode.summary?.totalDevices ?? 0'));
+  assert.ok(!mapContent.includes('children.reduce((total, child) => total + child.deviceCount'));
+  assert.ok(mapContent.includes("n.deviceCount ?? '—'"));
+  assert.ok(mapContent.includes('syntheticRootDeviceCount'));
+
+  // Map and portfolio handle retained cached data consistently on refresh failure, and never retain cached protected data on auth failure.
+  assert.ok(mapContent.includes('isAuthorizationError(mapErrorObj)'));
+  assert.ok(portfolioContent.includes('isAuthorizationError(mapErrorObj)'));
+  assert.ok(portfolioContent.includes('mapHasRetainedData'));
+  assert.ok(portfolioContent.includes('(mapError && !mapHasRetainedData)'));
+
+  // Map surfaces partial, stale, unavailable, and HTTP error + retry while keeping hierarchy usable.
+  assert.ok(mapContent.includes("mapQuality?.state === 'partial'"));
+  assert.ok(mapContent.includes("mapQuality?.state === 'stale'"));
+  assert.ok(mapContent.includes("mapQuality?.state === 'unavailable'"));
+  assert.ok(mapContent.includes('refetchMap()'));
+
+  // Affected-Device panel distinguishes loading, unavailable, complete empty, and independent partial + stale conditions.
+  assert.ok(portfolioContent.includes('attentionIsPartial'));
+  assert.ok(portfolioContent.includes('attentionIsStale'));
+  assert.ok(portfolioContent.includes('No Devices needing attention.'));
+  assert.ok(portfolioContent.includes('Additional Devices may require attention.'));
+  assert.ok(portfolioContent.includes('in the last snapshot'));
+  assert.ok(portfolioContent.includes('Unable to determine affected Devices.'));
+
+  // Device search discloses incomplete, stale (with snapshot timestamp & retry), unavailable, loading, and complete-empty states.
+  assert.ok(portfolioContent.includes('No matching Devices'));
+  assert.ok(portfolioContent.includes('No matches in loaded Devices. Results may be incomplete.'));
+  assert.ok(portfolioContent.includes('matches in loaded Devices'));
+  assert.ok(portfolioContent.includes('Searching Device inventory from the last available snapshot'));
+  assert.ok(portfolioContent.includes('Results may be outdated.'));
+  assert.ok(portfolioContent.includes('Device search is temporarily unavailable'));
+  assert.ok(portfolioContent.includes('Loading searchable Device inventory'));
 });

@@ -5,13 +5,20 @@ import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import {
   ROOT_PROPERTY_ID,
+  isAuthorizationError,
+  isInventoryAuthoritative,
   usePropertyMap,
+  type DataQuality,
   type PropertyMapNode,
   type PropertyTreeNode,
 } from '@/api';
+import { formatTimestamp } from '../propertyUtils';
 
 export interface PropertyTreeMapProps {
   nodes: PropertyTreeNode[];
+  portfolioTotalDevices?: number | null;
+  portfolioDataQuality?: DataQuality;
+  portfolioError?: boolean;
   selected?: PropertyTreeNode;
   onSelect: (node: PropertyTreeNode) => void;
   onOpen?: (node: PropertyTreeNode) => void;
@@ -22,7 +29,7 @@ interface MapGraphNode {
   type: 'root' | 'entity' | 'venue' | 'device';
   name: string;
   serialNumber?: string;
-  deviceCount: number;
+  deviceCount: number | null;
   availability?: 'online' | 'offline' | 'unknown';
   originalNode?: PropertyTreeNode;
   children: MapGraphNode[];
@@ -48,6 +55,9 @@ const GAP_Y = 64;
 
 export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
   nodes,
+  portfolioTotalDevices = null,
+  portfolioDataQuality,
+  portfolioError = false,
   selected,
   onSelect,
   onOpen,
@@ -55,7 +65,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 800, height: 600 });
-  const { data: mapData, isLoading: mapLoading, isError: mapError } = usePropertyMap(true);
+  const { data: mapData, isLoading: mapLoading, isError: mapError, error: mapErrorObj, refetch: refetchMap } = usePropertyMap(true);
 
   useEffect(() => {
     const element = containerRef.current;
@@ -89,8 +99,27 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
     return map;
   }, [nodes]);
 
+  const portfolioInventoryOk = !portfolioError && isInventoryAuthoritative(portfolioDataQuality);
+  const mapQuality = mapData?.dataQuality;
+  const mapAuthError = mapError && isAuthorizationError(mapErrorObj);
+  const mapInventoryUnavailable = mapQuality?.state === 'unavailable' || mapAuthError || (mapError && !mapData);
+
   // Build the hierarchical tree structure
   const { allNodes, allEdges, graphBounds } = useMemo(() => {
+    const authoritativeSummaryCount = (summary?: PropertyTreeNode['summary']): number | null => {
+      if (!portfolioInventoryOk || typeof summary?.totalDevices !== 'number') {
+        return null;
+      }
+      return summary.totalDevices;
+    };
+
+    const syntheticRootDeviceCount = (): number | null => {
+      if (!portfolioInventoryOk || typeof portfolioTotalDevices !== 'number') {
+        return null;
+      }
+      return portfolioTotalDevices;
+    };
+
     const buildFromMap = (raw: PropertyMapNode): MapGraphNode => {
       const type: MapGraphNode['type'] = raw.id === ROOT_PROPERTY_ID
         ? 'root'
@@ -98,9 +127,9 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
         ? 'entity'
         : 'venue';
 
-      // Look up matching portfolio summary for device counts
-      const matchedPortfolio = portfolioNodeMap.get(raw.id);
-      const summaryCount = matchedPortfolio?.summary?.totalDevices;
+      // Use only authoritative portfolio summary counts; never fabricate counts from partial map devices.
+      const matchedPortfolio = portfolioNodeMap.get(`${raw.type}-${raw.id}`) || portfolioNodeMap.get(raw.id);
+      const summaryCount = authoritativeSummaryCount(matchedPortfolio?.summary);
 
       const childrenNodes: MapGraphNode[] = [];
 
@@ -116,7 +145,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
           type: 'device',
           name: device.name || serial,
           serialNumber: serial,
-          deviceCount: 0,
+          deviceCount: null,
           availability: device.availability,
           children: [],
           x: 0,
@@ -126,16 +155,6 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
           subtreeWidth: NODE_WIDTH,
         });
       }
-
-      // Compute total device count
-      const countDevices = (c: MapGraphNode): number => {
-        if (c.type === 'device') return 1;
-        return c.children.reduce((acc, sub) => acc + countDevices(sub), 0);
-      };
-      const computedCount = summaryCount ?? childrenNodes.reduce(
-        (acc, sub) => acc + countDevices(sub),
-        0
-      );
 
       const originalNode: PropertyTreeNode = matchedPortfolio || {
         id: raw.id,
@@ -148,7 +167,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
         id: `${raw.type}/${raw.id}`,
         type,
         name: raw.name || raw.id,
-        deviceCount: computedCount,
+        deviceCount: summaryCount,
         originalNode,
         children: childrenNodes,
         x: 0,
@@ -178,7 +197,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
         id: `${pNode.type}/${pNode.id}`,
         type,
         name: pNode.name,
-        deviceCount: pNode.summary?.totalDevices ?? 0,
+        deviceCount: authoritativeSummaryCount(pNode.summary),
         originalNode: pNode,
         children: childNodes,
         x: 0,
@@ -190,15 +209,15 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
     };
 
     let rootNode: MapGraphNode | null = null;
-    if (mapData?.nodes.length === 1) {
+    if (!mapInventoryUnavailable && mapData?.nodes.length === 1) {
       rootNode = buildFromMap(mapData.nodes[0]);
-    } else if (mapData && mapData.nodes.length > 1) {
+    } else if (!mapInventoryUnavailable && mapData && mapData.nodes.length > 1) {
       const children = mapData.nodes.map(buildFromMap);
       rootNode = {
         id: 'synthetic/assigned-scopes',
         type: 'root',
         name: 'Assigned Scopes',
-        deviceCount: children.reduce((total, child) => total + child.deviceCount, 0),
+        deviceCount: syntheticRootDeviceCount(),
         children,
         x: 0,
         y: 0,
@@ -214,7 +233,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
         id: 'synthetic/assigned-scopes',
         type: 'root',
         name: 'Assigned Scopes',
-        deviceCount: children.reduce((total, child) => total + child.deviceCount, 0),
+        deviceCount: syntheticRootDeviceCount(),
         children,
         x: 0,
         y: 0,
@@ -323,7 +342,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
         height: Math.max(1, maxY - minY),
       },
     };
-  }, [mapData, nodes, portfolioNodeMap]);
+  }, [mapData, mapInventoryUnavailable, nodes, portfolioInventoryOk, portfolioNodeMap, portfolioTotalDevices]);
 
   // Fit graph to viewport
   const fitView = useCallback(() => {
@@ -445,11 +464,25 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
       onMouseLeave={handleMouseUp}
       onWheel={handleWheel}
     >
-      {mapError && (
-        <Box position="absolute" top="14px" right="14px" zIndex={11} bg="#fff7ed" color="#9a3412" border="1px solid #fdba74" borderRadius="7px" px={3} py={2} fontSize="11px">
-          Device assignments are unavailable. Showing the scope hierarchy only.
+      {mapError ? (
+        <Flex position="absolute" top="14px" right="14px" zIndex={11} bg="#fff1f2" color="#9f1239" border="1px solid #fecdd3" borderRadius="7px" px={3} py={2} fontSize="11px" align="center" gap={2} maxW="420px">
+          <Text>{mapData && !mapAuthError && mapQuality?.state !== 'unavailable' ? 'Map refresh failed. Showing retained cached data; scope hierarchy remains usable.' : 'Device assignments are unavailable. Showing the scope hierarchy only.'}</Text>
+          <Button size="xs" variant="outline" borderColor="#fda4af" color="#9f1239" onClick={() => refetchMap()}>Retry</Button>
+        </Flex>
+      ) : mapInventoryUnavailable ? (
+        <Flex position="absolute" top="14px" right="14px" zIndex={11} bg="#fff1f2" color="#9f1239" border="1px solid #fecdd3" borderRadius="7px" px={3} py={2} fontSize="11px" align="center" gap={2} maxW="420px">
+          <Text>Device assignments are unavailable. Showing the scope hierarchy only.</Text>
+          <Button size="xs" variant="outline" borderColor="#fda4af" color="#9f1239" onClick={() => refetchMap()}>Retry</Button>
+        </Flex>
+      ) : mapQuality?.state === 'partial' ? (
+        <Box position="absolute" top="14px" right="14px" zIndex={11} bg="#fff7ed" color="#9a3412" border="1px solid #fdba74" borderRadius="7px" px={3} py={2} fontSize="11px" maxW="420px">
+          Some Map Device assignments or statuses are incomplete. Showing loaded records only.
         </Box>
-      )}
+      ) : mapQuality?.state === 'stale' ? (
+        <Box position="absolute" top="14px" right="14px" zIndex={11} bg="#fffbeb" color="#92400e" border="1px solid #fde68a" borderRadius="7px" px={3} py={2} fontSize="11px" maxW="420px">
+          Showing last Map snapshot from {formatTimestamp(mapQuality.asOf || mapQuality.generatedAt)}.
+        </Box>
+      ) : null}
       {/* Top-Left Map Legend matching OWPROV UI */}
       <Box
         position="absolute"
@@ -656,7 +689,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
                   <Flex align="center" gap={1} mt={0.5}>
                     <Icon name="wifi" size={13} color={cardColor} />
                     <Text fontSize="11px" fontWeight="700">
-                      {n.deviceCount}
+                      {n.deviceCount ?? '—'}
                     </Text>
                   </Flex>
                 )}

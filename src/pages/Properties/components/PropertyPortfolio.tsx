@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Header } from '@/layout/Header';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { ALL_DEVICES_WILDCARD, usePropertyMap, usePropertyPortfolio, usePropertyTree, useScopeDetails, useScopedDevices, useDeviceEventsStream, type PropertyMapDevice, type PropertyMapNode, type PropertyScopeType, type PropertyTreeNode, type ScopeSummary } from '@/api';
+import { ALL_DEVICES_WILDCARD, isAuthorizationError, isInventoryAuthoritative, usePropertyMap, usePropertyPortfolio, usePropertyTree, useScopeDetails, useScopedDevices, useDeviceEventsStream, type PropertyMapDevice, type PropertyMapNode, type PropertyScopeType, type PropertyTreeNode, type ScopeSummary } from '@/api';
 import { DeviceHealthBadge } from '@/pages/Devices/components/common/DeviceHealthBadge';
 import { AvailabilityDot } from './ScopeStatus';
 import { PropertyMetricCard } from './PropertyMetricCard';
@@ -52,6 +52,8 @@ const mergeTreeWithSummaries = (tree: PropertyTreeNode[], portfolioTree?: Proper
 
   return apply(tree);
 };
+
+type AttentionDataStatus = 'loading' | 'complete' | 'partial' | 'stale' | 'unavailable';
 
 interface AttentionDevice extends PropertyMapDevice {
   scopeId: string;
@@ -133,15 +135,16 @@ const PortfolioRow: React.FC<{
   depth: number;
   selected?: PropertyTreeNode;
   attentionByScope: Map<string, AttentionDevice[]>;
+  attentionAvailable: boolean;
   expanded: Set<string>;
   onToggle: (id: string) => void;
   onSelect: (node: PropertyTreeNode) => void;
   onOpen: (node: PropertyTreeNode) => void;
-}> = ({ node, depth, selected, attentionByScope, expanded, onToggle, onSelect, onOpen }) => {
+}> = ({ node, depth, selected, attentionByScope, attentionAvailable, expanded, onToggle, onSelect, onOpen }) => {
   const key = `${node.type}-${node.id}`;
   const open = !expanded.has(key);
   const summary = node.summary;
-  const attentionCount = attentionByScope.get(key)?.length || 0;
+  const attentionCount = attentionAvailable ? (attentionByScope.get(key)?.length || 0) : 0;
   return (
     <>
       <Box id={`property-row-${encodeURIComponent(key)}`} as="tr" bg={selected?.id === node.id && selected.type === node.type ? '#eaf3ff' : '#fff'} borderTop="1px solid" borderColor={themeColors.table.rowBorder} _hover={{ bg: '#f8fbff' }} onClick={() => onSelect(node)} cursor="pointer">
@@ -160,12 +163,34 @@ const PortfolioRow: React.FC<{
         <Box as="td" px={3} py={3} fontSize="12px">{summary?.unknownDevices ?? '—'}</Box>
         <Box as="td" px={3} py={3} textAlign="right"><Button size="xs" bg="transparent" onClick={(event) => { event.stopPropagation(); onOpen(node); }} aria-label={`Open ${node.name}`}><Icon name="more" size={17} /></Button></Box>
       </Box>
-      {open && node.children.map((child) => <PortfolioRow key={`${child.type}-${child.id}`} node={child} depth={depth + 1} selected={selected} attentionByScope={attentionByScope} expanded={expanded} onToggle={onToggle} onSelect={onSelect} onOpen={onOpen} />)}
+      {open && node.children.map((child) => <PortfolioRow key={`${child.type}-${child.id}`} node={child} depth={depth + 1} selected={selected} attentionByScope={attentionByScope} attentionAvailable={attentionAvailable} expanded={expanded} onToggle={onToggle} onSelect={onSelect} onOpen={onOpen} />)}
     </>
   );
 };
 
-const SelectionPanel: React.FC<{ node: PropertyTreeNode; attentionDevices: AttentionDevice[]; onClose: () => void; onOpen: () => void }> = ({ node, attentionDevices, onClose, onOpen }) => {
+const SelectionPanel: React.FC<{
+  node: PropertyTreeNode;
+  attentionDevices: AttentionDevice[];
+  attentionStatus: AttentionDataStatus;
+  attentionIsPartial?: boolean;
+  attentionIsStale?: boolean;
+  attentionRefreshFailed?: boolean;
+  attentionAsOf?: string;
+  onRetryAttention?: () => void;
+  onClose: () => void;
+  onOpen: () => void;
+}> = ({
+  node,
+  attentionDevices,
+  attentionStatus,
+  attentionIsPartial = attentionStatus === 'partial',
+  attentionIsStale = attentionStatus === 'stale',
+  attentionRefreshFailed = false,
+  attentionAsOf,
+  onRetryAttention,
+  onClose,
+  onOpen,
+}) => {
   const navigate = useNavigate();
   const { data: details } = useScopeDetails(node.type, node.id);
   const [tab, setTab] = useState<'overview' | 'scopes' | 'devices' | 'details'>('overview');
@@ -220,42 +245,79 @@ const SelectionPanel: React.FC<{ node: PropertyTreeNode; attentionDevices: Atten
             <Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Online / Offline</Text><Text fontSize="11px">{summary?.onlineDevices ?? '—'} / {summary?.offlineDevices ?? '—'}</Text></Flex>
             <Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Unknown status</Text><Text fontSize="11px">{summary?.unknownDevices ?? '—'}</Text></Flex>
           </Box>
-          {attentionDevices.length > 0 && (
-            <Box mx={4} mb={3} border="1px solid #fdba74" borderRadius="7px" overflow="hidden">
-              <Flex px={3} py={2.5} bg="#fff7ed" justify="space-between" align="center">
-                <Text fontSize="12px" fontWeight="700" color="#9a3412">Devices needing attention</Text>
-                <Text fontSize="11px" fontWeight="700" color="#c2410c">{attentionDevices.length}</Text>
+          <Box mx={4} mb={3} border="1px solid" borderColor={attentionStatus === 'unavailable' ? '#fecdd3' : attentionDevices.length > 0 || attentionIsPartial || attentionIsStale ? '#fdba74' : themeColors.panel.border} borderRadius="7px" overflow="hidden">
+            <Flex px={3} py={2.5} bg={attentionStatus === 'unavailable' ? '#fff1f2' : attentionDevices.length > 0 || attentionIsPartial || attentionIsStale ? '#fff7ed' : themeColors.canvas.bg} justify="space-between" align="center">
+              <Text fontSize="12px" fontWeight="700" color={attentionStatus === 'unavailable' ? '#9f1239' : attentionDevices.length > 0 || attentionIsPartial || attentionIsStale ? '#9a3412' : themeColors.text.primary}>Devices needing attention</Text>
+              <Text fontSize="11px" fontWeight="700" color={attentionStatus === 'unavailable' ? '#9f1239' : attentionDevices.length > 0 || attentionIsPartial || attentionIsStale ? '#c2410c' : themeColors.text.muted}>
+                {attentionStatus === 'loading' || attentionStatus === 'unavailable' ? '—' : attentionDevices.length}
+              </Text>
+            </Flex>
+            {attentionStatus === 'loading' ? (
+              <Flex px={3} py={2.5} align="center" gap={2} borderTop="1px solid" borderColor={themeColors.panel.divider}>
+                <Spinner size="xs" />
+                <Text fontSize="11px" color={themeColors.text.muted}>Checking affected Devices...</Text>
               </Flex>
-              <VStack align="stretch" gap={0} maxH="320px" overflowY="auto">
-                {([
-                  ['offline', 'Offline', attentionGroups.offline],
-                  ['low-sanity', 'Low sanity', attentionGroups['low-sanity']],
-                  ['sanity-unavailable', 'Sanity unavailable', attentionGroups['sanity-unavailable']],
-                ] as Array<[AttentionReason, string, AttentionDevice[]]>).filter(([, , group]) => group.length > 0).map(([reason, label, group]) => <React.Fragment key={reason}>
-                  <Flex px={3} py={2} bg="#fffbeb" borderTop="1px solid #fed7aa" align="center" justify="space-between">
-                    <Text fontSize="10px" fontWeight="750" color="#9a3412">{label} · {group.length}</Text>
-                    <Button size="xs" h="22px" variant="outline" borderColor="#fdba74" color="#9a3412" onClick={() => openDevices(reason)}>View all</Button>
+            ) : attentionStatus === 'unavailable' ? (
+              <Flex px={3} py={2.5} justify="space-between" align="center" gap={2} borderTop="1px solid #fecdd3">
+                <Text fontSize="11px" color="#9f1239">Unable to determine affected Devices.</Text>
+                {onRetryAttention && <Button size="xs" variant="outline" borderColor="#fda4af" color="#9f1239" onClick={onRetryAttention}>Retry</Button>}
+              </Flex>
+            ) : (
+              <>
+                {attentionIsPartial && (
+                  <Box px={3} py={2} bg="#fffbeb" borderTop="1px solid #fed7aa">
+                    <Text fontSize="11px" color="#9a3412">
+                      {attentionDevices.length} affected {attentionDevices.length === 1 ? 'Device' : 'Devices'} identified. Additional Devices may require attention.
+                    </Text>
+                  </Box>
+                )}
+                {attentionIsStale && (
+                  <Flex px={3} py={2} bg="#fffbeb" borderTop="1px solid #fde68a" justify="space-between" align="center" gap={2}>
+                    <Text fontSize="11px" color="#92400e">
+                      {attentionRefreshFailed ? 'Refresh failed. ' : ''}
+                      {attentionDevices.length} affected {attentionDevices.length === 1 ? 'Device' : 'Devices'} in the last snapshot{attentionAsOf ? ` (${formatTimestamp(attentionAsOf)})` : ''}.
+                    </Text>
+                    {onRetryAttention && <Button size="xs" variant="outline" borderColor="#fcd34d" color="#92400e" onClick={onRetryAttention}>Retry</Button>}
                   </Flex>
-                  {group.map((device) => (
-                  <Flex key={`${device.scopeType}-${device.scopeId}-${device.serialNumber}`} px={3} py={2.5} borderTop="1px solid #fed7aa" align="center" gap={2} cursor="pointer" _hover={{ bg: '#fffaf5' }} onClick={() => navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)}>
-                    <Box flex="1" minW={0}>
-                      <Text fontSize="11px" fontWeight="700" truncate>{device.name || device.serialNumber}</Text>
-                      {device.name && <Text fontSize="9px" color={themeColors.text.muted} truncate>{device.serialNumber}</Text>}
-                      <Text fontSize="9px" color={themeColors.text.muted} truncate>{device.scopeName} · {device.scopeType === 'property' ? 'Property' : 'Venue'}</Text>
-                    </Box>
-                    <Flex gap={1.5} align="center" flexShrink={0}>
-                      {device.availability === 'offline' && <Text px={2} py={0.5} borderRadius="md" bg="#fef2f2" color="#dc2626" border="1px solid #fee2e2" fontSize="10px" fontWeight="700">Offline</Text>}
-                      {device.availability === 'unknown' && <Text px={2} py={0.5} borderRadius="md" bg="#f8fafc" color="#475569" border="1px solid #cbd5e1" fontSize="10px" fontWeight="700">Status unknown</Text>}
-                      {typeof device.sanity === 'number' && device.sanity < 90 && <DeviceHealthBadge sanity={device.sanity} connected={device.availability === 'online'} size="sm" />}
-                      {typeof device.sanity !== 'number' && <Text px={2} py={0.5} borderRadius="md" bg="#f8fafc" color="#475569" border="1px solid #cbd5e1" fontSize="10px" fontWeight="700">Sanity unavailable</Text>}
-                      <Icon name="chevronRight" size={14} color={themeColors.text.muted} />
-                    </Flex>
-                  </Flex>
-                  ))}
-                </React.Fragment>)}
-              </VStack>
-            </Box>
-          )}
+                )}
+                {!attentionIsPartial && !attentionIsStale && attentionDevices.length === 0 && (
+                  <Box px={3} py={2.5} borderTop="1px solid" borderColor={themeColors.panel.divider}>
+                    <Text fontSize="11px" color={themeColors.text.muted}>No Devices needing attention.</Text>
+                  </Box>
+                )}
+                {attentionDevices.length > 0 && (
+                  <VStack align="stretch" gap={0} maxH="320px" overflowY="auto">
+                    {([
+                      ['offline', 'Offline', attentionGroups.offline],
+                      ['low-sanity', 'Low sanity', attentionGroups['low-sanity']],
+                      ['sanity-unavailable', 'Sanity unavailable', attentionGroups['sanity-unavailable']],
+                    ] as Array<[AttentionReason, string, AttentionDevice[]]>).filter(([, , group]) => group.length > 0).map(([reason, label, group]) => <React.Fragment key={reason}>
+                      <Flex px={3} py={2} bg="#fffbeb" borderTop="1px solid #fed7aa" align="center" justify="space-between">
+                        <Text fontSize="10px" fontWeight="750" color="#9a3412">{label} · {group.length}</Text>
+                        <Button size="xs" h="22px" variant="outline" borderColor="#fdba74" color="#9a3412" onClick={() => openDevices(reason)}>View all</Button>
+                      </Flex>
+                      {group.map((device) => (
+                      <Flex key={`${device.scopeType}-${device.scopeId}-${device.serialNumber}`} px={3} py={2.5} borderTop="1px solid #fed7aa" align="center" gap={2} cursor="pointer" _hover={{ bg: '#fffaf5' }} onClick={() => navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)}>
+                        <Box flex="1" minW={0}>
+                          <Text fontSize="11px" fontWeight="700" truncate>{device.name || device.serialNumber}</Text>
+                          {device.name && <Text fontSize="9px" color={themeColors.text.muted} truncate>{device.serialNumber}</Text>}
+                          <Text fontSize="9px" color={themeColors.text.muted} truncate>{device.scopeName} · {device.scopeType === 'property' ? 'Property' : 'Venue'}</Text>
+                        </Box>
+                        <Flex gap={1.5} align="center" flexShrink={0}>
+                          {device.availability === 'offline' && <Text px={2} py={0.5} borderRadius="md" bg="#fef2f2" color="#dc2626" border="1px solid #fee2e2" fontSize="10px" fontWeight="700">Offline</Text>}
+                          {device.availability === 'unknown' && <Text px={2} py={0.5} borderRadius="md" bg="#f8fafc" color="#475569" border="1px solid #cbd5e1" fontSize="10px" fontWeight="700">Status unknown</Text>}
+                          {typeof device.sanity === 'number' && device.sanity < 90 && <DeviceHealthBadge sanity={device.sanity} connected={device.availability === 'online'} size="sm" />}
+                          {typeof device.sanity !== 'number' && <Text px={2} py={0.5} borderRadius="md" bg="#f8fafc" color="#475569" border="1px solid #cbd5e1" fontSize="10px" fontWeight="700">Sanity unavailable</Text>}
+                          <Icon name="chevronRight" size={14} color={themeColors.text.muted} />
+                        </Flex>
+                      </Flex>
+                      ))}
+                    </React.Fragment>)}
+                  </VStack>
+                )}
+              </>
+            )}
+          </Box>
         </>
       )}
       {tab === 'scopes' && (
@@ -369,8 +431,8 @@ const SelectionPanel: React.FC<{ node: PropertyTreeNode; attentionDevices: Atten
 export const PropertyPortfolio: React.FC = () => {
   const navigate = useNavigate();
   const { data: treeNodes = [], isLoading: treeLoading, isError: treeError, error: treeErrorObj, refetch: refetchTree } = usePropertyTree();
-  const { data: portfolio, isLoading: portfolioLoading, isError: portfolioError, refetch: refetchPortfolio } = usePropertyPortfolio(!treeLoading && !treeError);
-  const { data: propertyMap, refetch: refetchMap } = usePropertyMap(!treeLoading && !treeError);
+  const { data: rawPortfolio, isLoading: portfolioLoading, isError: portfolioError, error: portfolioErrorObj, refetch: refetchPortfolio } = usePropertyPortfolio(!treeLoading && !treeError);
+  const { data: propertyMap, isLoading: mapLoading, isError: mapError, error: mapErrorObj, refetch: refetchMap } = usePropertyMap(!treeLoading && !treeError);
   // Subscribe to real-time events for all authorized devices in the portfolio
   useDeviceEventsStream(ALL_DEVICES_WILDCARD);
   const [query, setQuery] = useState('');
@@ -381,13 +443,58 @@ export const PropertyPortfolio: React.FC = () => {
   const [createOpen, setCreateOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'tree' | 'map'>('tree');
 
+  const portfolioAuthError = portfolioError && isAuthorizationError(portfolioErrorObj);
+  const portfolio = portfolioAuthError ? undefined : rawPortfolio;
+
   // The hierarchy endpoint is the structural source of truth. Portfolio data
   // can enrich matching nodes with operational summaries but must never
   // replace the independently loaded authorized tree.
   const nodes = useMemo(() => mergeTreeWithSummaries(treeNodes, portfolio?.nodes), [treeNodes, portfolio?.nodes]);
-  const attentionByScope = useMemo(() => buildAttentionIndex(propertyMap?.nodes || []), [propertyMap?.nodes]);
+  const mapQuality = propertyMap?.dataQuality;
+  const mapAuthError = mapError && isAuthorizationError(mapErrorObj);
+  const mapHasRetainedData = Boolean(propertyMap) && !mapAuthError && mapQuality?.state !== 'unavailable';
+  const mapUnavailable =
+    (mapError && !mapHasRetainedData) ||
+    mapQuality?.state === 'unavailable';
+  const mapRefreshFailed = mapError && mapHasRetainedData;
+  const mapIsStale = mapRefreshFailed || mapQuality?.state === 'stale';
+  const mapInventoryExplicitlyPartial =
+    mapQuality?.state === 'partial' ||
+    Boolean(mapQuality?.partial) ||
+    Boolean(mapQuality?.errors?.some((err) => err.source === 'owprov')) ||
+    mapQuality?.authoritativeCounts?.inventory === false;
+  const mapInventoryAuthoritative =
+    !mapUnavailable && !mapRefreshFailed && Boolean(propertyMap) && isInventoryAuthoritative(mapQuality);
+  const mapSearchPartial = !mapUnavailable && (
+    mapInventoryExplicitlyPartial
+      ? mapQuality?.authoritativeCounts?.inventory !== true
+      : !mapInventoryAuthoritative && !mapIsStale
+  );
+  const attentionIsPartial = !mapUnavailable && (
+    mapSearchPartial ||
+    mapQuality?.state === 'partial' ||
+    portfolio?.dataQuality?.state === 'partial'
+  );
+  const attentionIsStale = !mapUnavailable && (mapIsStale || portfolio?.dataQuality?.state === 'stale');
+  const attentionStatus: AttentionDataStatus = mapLoading && !propertyMap
+    ? 'loading'
+    : mapUnavailable
+    ? 'unavailable'
+    : attentionIsPartial
+    ? 'partial'
+    : attentionIsStale
+    ? 'stale'
+    : 'complete';
+  const attentionAvailable = !(mapLoading && !propertyMap) && !mapUnavailable;
+  const attentionAsOf = mapQuality?.asOf || mapQuality?.generatedAt || portfolio?.dataQuality?.asOf || portfolio?.dataQuality?.generatedAt;
+  const attentionByScope = useMemo(
+    () => (mapHasRetainedData ? buildAttentionIndex(propertyMap?.nodes || []) : new Map<string, AttentionDevice[]>()),
+    [mapHasRetainedData, propertyMap?.nodes]
+  );
   const normalizedQuery = query.trim().toLowerCase();
-  const deviceMatches = useMemo(() => collectDeviceMatches(propertyMap?.nodes || [], normalizedQuery), [propertyMap?.nodes, normalizedQuery]);
+  const deviceMatches = useMemo(() => (
+    mapUnavailable || !mapHasRetainedData ? [] : collectDeviceMatches(propertyMap?.nodes || [], normalizedQuery)
+  ), [mapUnavailable, mapHasRetainedData, propertyMap?.nodes, normalizedQuery]);
   const deviceScopeKeys = useMemo(() => {
     const keys = new Set<string>();
     deviceMatches.forEach((match) => match.path.forEach((scope) => keys.add(`${scope.type}-${scope.id}`)));
@@ -456,32 +563,92 @@ export const PropertyPortfolio: React.FC = () => {
         <PropertyMetricCard label="Offline" value={portfolio?.summary?.offlineDevices?.toLocaleString() ?? '—'} icon="power" tone="#dc2626" />
         <PropertyMetricCard label="Unknown" value={portfolio?.summary?.unknownDevices?.toLocaleString() ?? '—'} icon="info" tone="#64748b" />
       </SimpleGrid>
-      <Flex gap={2} mb={deviceMatches.length > 0 ? 2 : 4} flexWrap="wrap" align="center">
+      <Flex gap={2} mb={normalizedQuery ? 2 : 4} flexWrap="wrap" align="center">
         <Flex flex="1" minW="260px" position="relative" align="center"><Box position="absolute" left="11px"><Icon name="search" size={16} /></Box><Input h="40px" pl="36px" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search scope name, ID, Device name, or serial" bg="#fff" /></Flex>
         <chakra.select value={type} onChange={(event) => setType(event.target.value)} h="40px" px={3} bg="#fff" border="1px solid" borderColor={themeColors.input.border} borderRadius="5px"><option value="">Type: All</option><option value="property">Property</option><option value="venue">Venue</option></chakra.select>
         <Flex ml={{ base: 0, xl: 'auto' }} border="1px solid" borderColor={themeColors.input.border} borderRadius="7px" overflow="hidden" bg="#fff"><Button aria-label="Hierarchy view" minW="46px" h="38px" borderRadius={0} bg={viewMode === 'tree' ? '#1267e5' : '#fff'} color={viewMode === 'tree' ? '#fff' : themeColors.text.primary} onClick={() => setViewMode('tree')}><Icon name="network" size={18} /></Button><Button aria-label="Map view" minW="46px" h="38px" borderRadius={0} bg={viewMode === 'map' ? '#1267e5' : '#fff'} color={viewMode === 'map' ? '#fff' : themeColors.text.primary} onClick={() => setViewMode('map')}><Icon name="globe" size={18} /></Button></Flex>
       </Flex>
-      {deviceMatches.length > 0 && <Box mb={4} border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px" bg="#fff" overflow="hidden">
-        <Flex px={3} py={2} bg={themeColors.canvas.bg} justify="space-between"><Text fontSize="11px" fontWeight="700">Matching Devices</Text><Text fontSize="10px" color={themeColors.text.muted}>{deviceMatches.length}</Text></Flex>
-        <VStack align="stretch" gap={0} maxH="210px" overflowY="auto">
-          {deviceMatches.map(({ device, path, scope }) => <Flex key={`${scope.type}-${scope.id}-${device.serialNumber}`} px={3} py={2.5} borderTop="1px solid" borderColor={themeColors.table.rowBorder} align="center" gap={3} cursor="pointer" _hover={{ bg: themeColors.brand.accentLight }} onClick={() => navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)}>
-            <Icon name="device" size={17} color="#4f46e5" />
-            <Box flex="1" minW={0}><Text fontSize="11px" fontWeight="700" truncate>{device.name || device.serialNumber}</Text><Text fontSize="9px" color={themeColors.text.muted} truncate>{device.name ? `${device.serialNumber} · ` : ''}{path.map((entry) => entry.name).join(' / ')}</Text></Box>
-            <AvailabilityDot state={device.availability} />
-            <Icon name="chevronRight" size={14} color={themeColors.text.muted} />
-          </Flex>)}
-        </VStack>
+      {normalizedQuery && <Box mb={4} border="1px solid" borderColor={mapUnavailable ? '#fecdd3' : (mapSearchPartial || mapIsStale) && !mapLoading ? '#fdba74' : themeColors.panel.border} borderRadius="8px" bg="#fff" overflow="hidden">
+        <Flex px={3} py={2} bg={mapUnavailable ? '#fff1f2' : (mapSearchPartial || mapIsStale) && !mapLoading ? '#fff7ed' : themeColors.canvas.bg} justify="space-between" align="center">
+          <Text fontSize="11px" fontWeight="700" color={mapUnavailable ? '#9f1239' : themeColors.text.primary}>
+            {mapLoading && !propertyMap
+              ? 'Loading searchable Device inventory'
+              : mapUnavailable
+              ? 'Device search is temporarily unavailable'
+              : mapSearchPartial
+              ? (deviceMatches.length > 0 ? `${deviceMatches.length} ${deviceMatches.length === 1 ? 'match' : 'matches'} in loaded Devices` : 'Matching Devices')
+              : mapIsStale
+              ? (deviceMatches.length > 0 ? `${deviceMatches.length} ${deviceMatches.length === 1 ? 'match' : 'matches'} in last snapshot` : 'Matching Devices (last snapshot)')
+              : 'Matching Devices'}
+          </Text>
+          <Text fontSize="10px" color={themeColors.text.muted}>
+            {(mapLoading && !propertyMap) || mapUnavailable ? '—' : deviceMatches.length}
+          </Text>
+        </Flex>
+        {mapLoading && !propertyMap ? (
+          <Flex px={3} py={2.5} align="center" gap={2} borderTop="1px solid" borderColor={themeColors.table.rowBorder}>
+            <Spinner size="xs" />
+            <Text fontSize="11px" color={themeColors.text.muted}>Loading searchable Device inventory...</Text>
+          </Flex>
+        ) : mapUnavailable ? (
+          <Flex px={3} py={2.5} justify="space-between" align="center" gap={2} borderTop="1px solid #fecdd3">
+            <Text fontSize="11px" color="#9f1239">Device search is temporarily unavailable. Property and Venue name search remains active.</Text>
+            {mapError && <Button size="xs" variant="outline" borderColor="#fda4af" color="#9f1239" onClick={() => refetchMap()}>Retry</Button>}
+          </Flex>
+        ) : (
+          <>
+            {mapIsStale && (
+              <Flex px={3} py={1.5} bg="#fffbeb" borderTop="1px solid #fde68a" justify="space-between" align="center" gap={2}>
+                <Text fontSize="10px" color="#92400e">
+                  {mapRefreshFailed ? 'Refresh failed. ' : ''}
+                  Searching Device inventory from the last available snapshot{attentionAsOf ? ` (${formatTimestamp(attentionAsOf)})` : ''}. Results may be outdated.
+                </Text>
+                {mapError && <Button size="xs" variant="outline" borderColor="#fcd34d" color="#92400e" onClick={() => refetchMap()}>Retry</Button>}
+              </Flex>
+            )}
+            {deviceMatches.length === 0 ? (
+              <Box px={3} py={2.5} borderTop="1px solid" borderColor={mapSearchPartial ? '#fed7aa' : themeColors.table.rowBorder} bg={mapSearchPartial ? '#fffbeb' : undefined}>
+                <Text fontSize="11px" color={mapSearchPartial ? '#9a3412' : themeColors.text.muted}>
+                  {mapSearchPartial
+                    ? 'No matches in loaded Devices. Results may be incomplete.'
+                    : mapIsStale
+                    ? 'No matching Devices in the last snapshot.'
+                    : 'No matching Devices'}
+                </Text>
+              </Box>
+            ) : (
+              <>
+                {mapSearchPartial && (
+                  <Box px={3} py={1.5} bg="#fffbeb" borderTop="1px solid #fed7aa">
+                    <Text fontSize="10px" color="#9a3412">Loaded Device inventory is partial. Additional matching Devices may exist.</Text>
+                  </Box>
+                )}
+                <VStack align="stretch" gap={0} maxH="210px" overflowY="auto">
+                  {deviceMatches.map(({ device, path, scope }) => <Flex key={`${scope.type}-${scope.id}-${device.serialNumber}`} px={3} py={2.5} borderTop="1px solid" borderColor={themeColors.table.rowBorder} align="center" gap={3} cursor="pointer" _hover={{ bg: themeColors.brand.accentLight }} onClick={() => navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)}>
+                    <Icon name="device" size={17} color="#4f46e5" />
+                    <Box flex="1" minW={0}><Text fontSize="11px" fontWeight="700" truncate>{device.name || device.serialNumber}</Text><Text fontSize="9px" color={themeColors.text.muted} truncate>{device.name ? `${device.serialNumber} · ` : ''}{path.map((entry) => entry.name).join(' / ')}</Text></Box>
+                    <AvailabilityDot state={device.availability} />
+                    <Icon name="chevronRight" size={14} color={themeColors.text.muted} />
+                  </Flex>)}
+                </VStack>
+              </>
+            )}
+          </>
+        )}
       </Box>}
       {viewMode === 'tree' ? <SimpleGrid columns={{ base: 1, xl: panelSelection ? 3 : 1 }} gap={4} alignItems="start">
         <Box gridColumn={{ xl: panelSelection ? 'span 2' : 'span 1' }} border="1px solid" borderColor={themeColors.panel.border} borderRadius="10px" overflow="hidden" bg="#fff">
-          <Box overflowX="auto"><Box as="table" w="100%" minW="720px" borderCollapse="collapse"><Box as="thead" bg={themeColors.canvas.bg}><Box as="tr">{['Scope / Name', 'Devices', 'Online', 'Offline', 'Unknown', ''].map((label) => <Box as="th" key={label} px={3} py={label === 'Scope / Name' ? 1.5 : 3} textAlign="left" fontSize="10px" color={themeColors.text.muted}>{label === 'Scope / Name' ? <Flex align="center" gap={2}><Button aria-label={allCollapsed ? 'Expand all scopes' : 'Collapse all scopes'} title={normalizedQuery ? 'Clear search to change expansion' : allCollapsed ? 'Expand all scopes' : 'Collapse all scopes'} size="xs" minW="28px" w="28px" h="28px" p={0} variant="outline" disabled={Boolean(normalizedQuery) || collapsibleKeys.size === 0} onClick={() => setExpanded(allCollapsed ? new Set() : new Set(collapsibleKeys))}><Box transform={allCollapsed ? 'rotate(90deg)' : 'rotate(-90deg)'} transition="transform 0.15s ease"><Icon name="chevronsRight" size={14} /></Box></Button><Text as="span" fontSize="10px">{label}</Text></Flex> : label}</Box>)}</Box></Box><Box as="tbody">{visible.map((node) => <PortfolioRow key={`${node.type}-${node.id}`} node={node} depth={0} selected={currentSelected} attentionByScope={attentionByScope} expanded={effectiveCollapsed} onToggle={(key) => setExpanded((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onSelect={(node) => { setSelected(node); setPanelOpen(true); }} onOpen={openNode} />)}</Box></Box></Box>
+          <Box overflowX="auto"><Box as="table" w="100%" minW="720px" borderCollapse="collapse"><Box as="thead" bg={themeColors.canvas.bg}><Box as="tr">{['Scope / Name', 'Devices', 'Online', 'Offline', 'Unknown', ''].map((label) => <Box as="th" key={label} px={3} py={label === 'Scope / Name' ? 1.5 : 3} textAlign="left" fontSize="10px" color={themeColors.text.muted}>{label === 'Scope / Name' ? <Flex align="center" gap={2}><Button aria-label={allCollapsed ? 'Expand all scopes' : 'Collapse all scopes'} title={normalizedQuery ? 'Clear search to change expansion' : allCollapsed ? 'Expand all scopes' : 'Collapse all scopes'} size="xs" minW="28px" w="28px" h="28px" p={0} variant="outline" disabled={Boolean(normalizedQuery) || collapsibleKeys.size === 0} onClick={() => setExpanded(allCollapsed ? new Set() : new Set(collapsibleKeys))}><Box transform={allCollapsed ? 'rotate(90deg)' : 'rotate(-90deg)'} transition="transform 0.15s ease"><Icon name="chevronsRight" size={14} /></Box></Button><Text as="span" fontSize="10px">{label}</Text></Flex> : label}</Box>)}</Box></Box><Box as="tbody">{visible.map((node) => <PortfolioRow key={`${node.type}-${node.id}`} node={node} depth={0} selected={currentSelected} attentionByScope={attentionByScope} attentionAvailable={attentionAvailable} expanded={effectiveCollapsed} onToggle={(key) => setExpanded((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onSelect={(node) => { setSelected(node); setPanelOpen(true); }} onOpen={openNode} />)}</Box></Box></Box>
           {visible.length === 0 && <Text py={12} textAlign="center" fontSize="12px" color={themeColors.text.muted}>No matching scopes.</Text>}
         </Box>
-        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}`} node={panelSelection} attentionDevices={attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
+        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
       </SimpleGrid> : <SimpleGrid columns={{ base: 1, xl: panelSelection ? 3 : 1 }} gap={4} alignItems="start">
         <Box gridColumn={{ xl: panelSelection ? 'span 2' : 'span 1' }} borderRadius="10px" overflow="hidden">
           <PropertyTreeMap
             nodes={nodes}
+            portfolioTotalDevices={portfolio?.summary?.totalDevices ?? null}
+            portfolioDataQuality={portfolio?.dataQuality}
+            portfolioError={portfolioError}
             selected={currentSelected}
             onSelect={(node) => {
               setSelected(node);
@@ -490,7 +657,7 @@ export const PropertyPortfolio: React.FC = () => {
             onOpen={openNode}
           />
         </Box>
-        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}-map`} node={panelSelection} attentionDevices={attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
+        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}-map`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
       </SimpleGrid>}
     </>}
     {createOpen && <ScopeEditorModal selected={currentSelected} onClose={() => setCreateOpen(false)} onCreated={(createdType: PropertyScopeType, id: string) => { setCreateOpen(false); navigate(`/properties/${createdType}/${encodeURIComponent(id)}/details`); }} />}
