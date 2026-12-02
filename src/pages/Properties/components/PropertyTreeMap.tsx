@@ -26,7 +26,7 @@ export interface PropertyTreeMapProps {
 
 interface MapGraphNode {
   id: string;
-  type: 'root' | 'entity' | 'venue' | 'device';
+  type: 'root' | 'entity' | 'venue' | 'device' | 'device-group';
   name: string;
   serialNumber?: string;
   deviceCount: number | null;
@@ -52,6 +52,8 @@ const NODE_WIDTH = 196;
 const NODE_HEIGHT = 56;
 const GAP_X = 28;
 const GAP_Y = 64;
+const MAX_MAP_DEVICE_NODES = 500;
+const MAX_MAP_DEVICES_PER_SCOPE = 25;
 
 export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
   nodes,
@@ -106,6 +108,7 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
 
   // Build the hierarchical tree structure
   const { allNodes, allEdges, graphBounds } = useMemo(() => {
+    let remainingDeviceNodes = MAX_MAP_DEVICE_NODES;
     const authoritativeSummaryCount = (summary?: PropertyTreeNode['summary']): number | null => {
       if (!portfolioInventoryOk || typeof summary?.totalDevices !== 'number') {
         return null;
@@ -130,6 +133,12 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
       // Use only authoritative portfolio summary counts; never fabricate counts from partial map devices.
       const matchedPortfolio = portfolioNodeMap.get(`${raw.type}-${raw.id}`) || portfolioNodeMap.get(raw.id);
       const summaryCount = authoritativeSummaryCount(matchedPortfolio?.summary);
+      const originalNode: PropertyTreeNode = matchedPortfolio || {
+        id: raw.id,
+        name: raw.name || raw.id,
+        type: raw.type,
+        children: [],
+      };
 
       const childrenNodes: MapGraphNode[] = [];
 
@@ -137,8 +146,15 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
         childrenNodes.push(buildFromMap(child));
       }
 
-      // Add devices assigned directly to this scope
-      for (const device of raw.devices || []) {
+      // Keep the graph usable for large fleets. The scope still exposes the
+      // authoritative Device count and its full Device list remains available
+      // through the scoped Devices tab.
+      const visibleDeviceCount = Math.min(
+        raw.devices?.length || 0,
+        MAX_MAP_DEVICES_PER_SCOPE,
+        remainingDeviceNodes
+      );
+      for (const device of (raw.devices || []).slice(0, visibleDeviceCount)) {
         const serial = device.serialNumber;
         childrenNodes.push({
           id: `device/${serial}`,
@@ -155,13 +171,24 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
           subtreeWidth: NODE_WIDTH,
         });
       }
+      remainingDeviceNodes -= visibleDeviceCount;
 
-      const originalNode: PropertyTreeNode = matchedPortfolio || {
-        id: raw.id,
-        name: raw.name || raw.id,
-        type: raw.type,
-        children: [],
-      };
+      const omittedDeviceCount = (raw.devices?.length || 0) - visibleDeviceCount;
+      if (omittedDeviceCount > 0) {
+        childrenNodes.push({
+          id: `device-group/${raw.type}/${raw.id}`,
+          type: 'device-group',
+          name: `+${omittedDeviceCount.toLocaleString()} more Devices`,
+          deviceCount: omittedDeviceCount,
+          originalNode,
+          children: [],
+          x: 0,
+          y: 0,
+          width: NODE_WIDTH,
+          height: NODE_HEIGHT,
+          subtreeWidth: NODE_WIDTH,
+        });
+      }
 
       return {
         id: `${raw.type}/${raw.id}`,
@@ -307,9 +334,10 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
     assignCoordinates(rootNode, 0, 0);
 
     // Re-align edge fromX after parent centers are computed
+    const graphNodeById = new Map(flatNodeList.map((node) => [node.id, node]));
     for (const edge of flatEdgeList) {
       const parentId = edge.id.split('->')[0].replace('edge/', '');
-      const parent = flatNodeList.find((fn) => fn.id === parentId);
+      const parent = graphNodeById.get(parentId);
       if (parent) {
         edge.fromX = parent.x + parent.width / 2;
         edge.fromY = parent.y + parent.height;
@@ -578,6 +606,9 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
           } else if (n.type === 'device') {
             cardBg = '#93c5fd';
             cardColor = '#0f172a';
+          } else if (n.type === 'device-group') {
+            cardBg = '#dbeafe';
+            cardColor = '#1e3a8a';
           }
 
           return (
@@ -607,6 +638,8 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
                 e.stopPropagation();
                 if (n.type === 'device' && n.serialNumber) {
                   navigate(`/devices?serial=${encodeURIComponent(n.serialNumber)}`);
+                } else if (n.type === 'device-group' && n.originalNode) {
+                  navigate(`/properties/${n.originalNode.type}/${encodeURIComponent(n.originalNode.id)}/devices`);
                 } else if (n.originalNode) {
                   onSelect(n.originalNode);
                 }
@@ -615,6 +648,8 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
                 e.stopPropagation();
                 if (n.type === 'device' && n.serialNumber) {
                   navigate(`/devices?serial=${encodeURIComponent(n.serialNumber)}`);
+                } else if (n.type === 'device-group' && n.originalNode) {
+                  navigate(`/properties/${n.originalNode.type}/${encodeURIComponent(n.originalNode.id)}/devices`);
                 } else if (n.originalNode && onOpen) {
                   onOpen(n.originalNode);
                 }
@@ -685,6 +720,8 @@ export const PropertyTreeMap: React.FC<PropertyTreeMapProps> = ({
                     />
                     <Text fontSize="10px" fontWeight="650" textTransform="capitalize">{n.availability || 'unknown'}</Text>
                   </Flex>
+                ) : n.type === 'device-group' ? (
+                  <Text fontSize="10px" mt={1}>Open scoped Devices</Text>
                 ) : (
                   <Flex align="center" gap={1} mt={0.5}>
                     <Icon name="wifi" size={13} color={cardColor} />

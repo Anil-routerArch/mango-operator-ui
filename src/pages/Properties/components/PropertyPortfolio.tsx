@@ -61,6 +61,7 @@ interface AttentionDevice extends PropertyMapDevice {
 }
 
 type AttentionReason = 'offline' | 'low-sanity' | 'sanity-unavailable';
+const MAX_ATTENTION_ROWS_PER_GROUP = 10;
 
 interface DeviceSearchMatch {
   device: PropertyMapDevice;
@@ -298,7 +299,7 @@ const SelectionPanel: React.FC<{
                         <Text fontSize="10px" fontWeight="750" color="#9a3412">{label} · {group.length}</Text>
                         <Button size="xs" h="22px" variant="outline" borderColor="#fdba74" color="#9a3412" onClick={() => openDevices(reason)}>View all</Button>
                       </Flex>
-                      {group.map((device) => (
+                      {group.slice(0, MAX_ATTENTION_ROWS_PER_GROUP).map((device) => (
                       <Flex key={`${device.scopeType}-${device.scopeId}-${device.serialNumber}`} px={3} py={2.5} borderTop="1px solid #fed7aa" align="center" gap={2} cursor="pointer" _hover={{ bg: '#fffaf5' }} onClick={() => navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)}>
                         <Box flex="1" minW={0}>
                           <Text fontSize="11px" fontWeight="700" truncate>{device.name || device.serialNumber}</Text>
@@ -314,6 +315,18 @@ const SelectionPanel: React.FC<{
                         </Flex>
                       </Flex>
                       ))}
+                      {group.length > MAX_ATTENTION_ROWS_PER_GROUP && (
+                        <Button
+                          size="xs"
+                          borderRadius={0}
+                          borderTop="1px solid #fed7aa"
+                          variant="ghost"
+                          color="#9a3412"
+                          onClick={() => openDevices(reason)}
+                        >
+                          View {group.length - MAX_ATTENTION_ROWS_PER_GROUP} more
+                        </Button>
+                      )}
                     </React.Fragment>)}
                   </VStack>
                 )}

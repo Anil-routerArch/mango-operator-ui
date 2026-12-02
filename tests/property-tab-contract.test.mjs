@@ -243,8 +243,8 @@ test('Scoped Device rows support keyboard navigation', () => {
 test('Property realtime updates availability and refreshes factual aggregates', () => {
   const devicesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
   const propertiesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
-  assert.match(devicesApi, /copy\.availability = event\.connected \? 'online' : 'offline'/);
-  assert.match(devicesApi, /invalidateQueries\(\{ queryKey: \['scope-devices'\] \}\)/);
+  assert.ok(devicesApi.includes("availability: patch.connected ? 'online' as const : 'offline' as const"));
+  assert.ok(devicesApi.includes("{ queryKey: ['scope-devices'], refetchType: 'active' }"));
   assert.ok(!propertiesApi.includes('HealthState'), 'Property schemas must not invent health classifications');
   const summaryInterface = propertiesApi.match(/export interface ScopeSummary \{([\s\S]*?)\n\}/)?.[1] || '';
   assert.ok(!summaryInterface.includes('sanity'), 'scope summaries must not invent a sanity or health score');
@@ -343,7 +343,7 @@ test('devices.ts and DeviceWorkspace broadcast real-time events to single-device
   const wsContent = fs.readFileSync(workspacePath, 'utf-8');
 
   assert.ok(
-    apiContent.includes("key === 'single-device-overview'") &&
+    apiContent.includes("query.queryKey[0] === 'single-device-overview'") &&
       apiContent.includes("queryKey[0] === 'scope-devices'"),
     'useDeviceEventsStream must update single-device-overview and scope-devices queries on incoming events'
   );
@@ -395,7 +395,24 @@ test('Property overview lists factual offline and low-sanity Devices needing att
   assert.ok(portfolio.includes('Sanity unavailable'));
   assert.ok(portfolio.includes("navigate(`/devices?serial=${encodeURIComponent(device.serialNumber)}`)"));
   assert.ok(devicesApi.includes("queryClient.setQueryData<PropertyMapResponse>(['property-map']"));
-  assert.ok(devicesApi.includes("sanity: typeof event.sanity === 'number' ? event.sanity : undefined"));
+  assert.ok(devicesApi.includes("next.sanity = typeof event.sanity === 'number' ? event.sanity : undefined"));
+});
+
+test('Property WebSocket and Map rendering remain bounded at fleet scale (Finding 14)', () => {
+  const devicesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
+  const mapContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyTreeMap.tsx'), 'utf-8');
+  const portfolio = fs.readFileSync(path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'), 'utf-8');
+
+  assert.ok(devicesApi.includes('DEVICE_EVENT_FLUSH_INTERVAL_MS = 500'));
+  assert.ok(devicesApi.includes('MAX_PENDING_DEVICE_PATCHES'));
+  assert.ok(devicesApi.includes('pendingPatches.set('));
+  assert.ok(devicesApi.includes('updatePropertyMapNodes'));
+  assert.ok(devicesApi.includes('{ cancelRefetch: false }'));
+  assert.ok(mapContent.includes('MAX_MAP_DEVICE_NODES'));
+  assert.ok(mapContent.includes('MAX_MAP_DEVICES_PER_SCOPE'));
+  assert.ok(mapContent.includes('graphNodeById.get(parentId)'));
+  assert.ok(!mapContent.includes('flatNodeList.find((fn) => fn.id === parentId)'));
+  assert.ok(portfolio.includes('group.slice(0, MAX_ATTENTION_ROWS_PER_GROUP)'));
 });
 
 test('ScopeDevicesTab uses currentSerials with filtered/paginated polling and keeps filtered caches consistent', () => {
