@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosMdu, axiosProv } from './client';
 import { getModularConfigurationsBatch, type ModularConfigurationApiResponse } from './modularConfigurations';
 
@@ -554,6 +554,29 @@ export interface CreateScopePayload {
   location?: string;
 }
 
+const PROPERTY_DEPENDENT_QUERY_KEYS = [
+  ['property-tree'],
+  ['property-portfolio'],
+  ['property-map'],
+  ['scope-overview'],
+  ['scope-details'],
+  ['scope-devices'],
+  ['entities'],
+  ['venues'],
+] as const;
+
+/**
+ * Marks every Property workspace view affected by a scope mutation stale.
+ * React Query immediately refetches mounted views and defers inactive views
+ * until they are opened again.
+ */
+const invalidatePropertyScopeQueries = (queryClient: QueryClient): Promise<void> =>
+  Promise.all(
+    PROPERTY_DEPENDENT_QUERY_KEYS.map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey, refetchType: 'active' })
+    )
+  ).then(() => undefined);
+
 export const useCreateScope = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -594,13 +617,7 @@ export const useCreateScope = () => {
       const { data } = await axiosProv.post<ScopeDetails>('venue/0', body);
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['property-tree'] });
-      queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
-      queryClient.invalidateQueries({ queryKey: ['property-map'] });
-      queryClient.invalidateQueries({ queryKey: ['entities'] });
-      queryClient.invalidateQueries({ queryKey: ['venues'] });
-    },
+    onSuccess: () => invalidatePropertyScopeQueries(queryClient),
   });
 };
 
@@ -612,13 +629,7 @@ export const useUpdateScope = () => {
       const { data } = await axiosProv.put<ScopeDetails>(`${resource}/${encodeURIComponent(id)}`, changes);
       return data;
     },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['property-tree'] });
-      queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
-      queryClient.invalidateQueries({ queryKey: ['property-map'] });
-      queryClient.invalidateQueries({ queryKey: ['scope-details', variables.type, variables.id] });
-      queryClient.invalidateQueries({ queryKey: ['scope-overview', variables.type, variables.id] });
-    },
+    onSuccess: () => invalidatePropertyScopeQueries(queryClient),
   });
 };
 
@@ -635,12 +646,20 @@ export const useDeleteScope = () => {
       const resource = type === 'property' ? 'entity' : 'venue';
       await axiosProv.delete(`${resource}/${encodeURIComponent(id)}`);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['property-tree'] });
-      queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
-      queryClient.invalidateQueries({ queryKey: ['property-map'] });
-      queryClient.invalidateQueries({ queryKey: ['entities'] });
-      queryClient.invalidateQueries({ queryKey: ['venues'] });
+    onSuccess: (_, variables) => {
+      // Do not refetch the resource that has just been deleted while its page
+      // is navigating away. Remove every filtered/paginated variant instead.
+      queryClient.removeQueries({
+        predicate: (query) => {
+          const [prefix, type, id] = query.queryKey;
+          return (
+            (prefix === 'scope-overview' || prefix === 'scope-details' || prefix === 'scope-devices') &&
+            type === variables.type &&
+            id === variables.id
+          );
+        },
+      });
+      return invalidatePropertyScopeQueries(queryClient);
     },
   });
 };

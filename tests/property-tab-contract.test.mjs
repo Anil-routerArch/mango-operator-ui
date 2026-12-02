@@ -79,7 +79,7 @@ test('PropertyPortfolio.tsx decouples structural tree loading from portfolio ope
   );
 });
 
-test('Property refresh and scope mutations keep Map data synchronized', () => {
+test('Property refresh and scope mutations keep all dependent views synchronized', () => {
   const portfolioContent = fs.readFileSync(
     path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
     'utf-8'
@@ -91,11 +91,15 @@ test('Property refresh and scope mutations keep Map data synchronized', () => {
       /const handleRefresh = \(\) => \{[\s\S]*?refetchTree\(\);[\s\S]*?refetchPortfolio\(\);[\s\S]*?refetchMap\(\);[\s\S]*?\};/.test(portfolioContent),
     'the main Property refresh action must refresh Tree, Portfolio, and Map queries'
   );
-  const mapInvalidations = apiContent.match(/invalidateQueries\(\{ queryKey: \['property-map'\] \}\)/g) || [];
-  assert.equal(
-    mapInvalidations.length,
-    3,
-    'create, update, and delete scope mutations must each invalidate Property Map data'
+  assert.match(apiContent, /const PROPERTY_DEPENDENT_QUERY_KEYS = \[[\s\S]*?\['property-tree'\][\s\S]*?\['property-portfolio'\][\s\S]*?\['property-map'\][\s\S]*?\['scope-overview'\][\s\S]*?\['scope-details'\][\s\S]*?\['scope-devices'\][\s\S]*?\['entities'\][\s\S]*?\['venues'\][\s\S]*?\] as const;/);
+  assert.match(apiContent, /queryClient\.invalidateQueries\(\{ queryKey, refetchType: 'active' \}\)/);
+
+  const mutationInvalidations = apiContent.match(/onSuccess: \(\) => invalidatePropertyScopeQueries\(queryClient\)/g) || [];
+  assert.equal(mutationInvalidations.length, 2, 'create and update must use shared Property invalidation');
+  assert.match(
+    apiContent,
+    /onSuccess: \(_, variables\) => \{[\s\S]*?queryClient\.removeQueries\([\s\S]*?return invalidatePropertyScopeQueries\(queryClient\);[\s\S]*?\},/,
+    'delete must remove the deleted scope cache before invalidating dependent views'
   );
 });
 
