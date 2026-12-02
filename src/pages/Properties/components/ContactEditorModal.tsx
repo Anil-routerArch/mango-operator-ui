@@ -4,6 +4,10 @@ import { Icon } from '@/components/icons/Icon';
 import { toaster } from '@/components/ui/toaster';
 import { CreatedResourceAssociationError, parseApiError, useSaveContact, type ContactDetails, type PropertyScopeType } from '@/api';
 import { themeColors } from '@/theme';
+import {
+  pendingAssociationKey,
+  usePropertyAssociationRecoveryStore,
+} from '@/stores/propertyAssociationRecoveryStore';
 
 const splitValues = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
 const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
@@ -32,7 +36,11 @@ export const ContactEditorModal: React.FC<{
   const [mobiles, setMobiles] = useState((contact?.mobiles || []).join(', '));
   const [accessPIN, setAccessPIN] = useState(contact?.accessPIN || '');
   const [note, setNote] = useState('');
-  const [createdContactId, setCreatedContactId] = useState('');
+  const recoveryKey = pendingAssociationKey('contact', scopeId, ownerPropertyId);
+  const pendingAssociation = usePropertyAssociationRecoveryStore((state) => state.pending[recoveryKey]);
+  const rememberAssociation = usePropertyAssociationRecoveryStore((state) => state.remember);
+  const clearAssociation = usePropertyAssociationRecoveryStore((state) => state.clear);
+  const createdContactId = !contact && scopeType === 'venue' ? pendingAssociation?.resourceId || '' : '';
   const isRecovering = Boolean(createdContactId);
   const valid = Boolean(
     name.trim()
@@ -56,11 +64,17 @@ export const ContactEditorModal: React.FC<{
           notes: note.trim() ? [{ note: note.trim() }] : undefined,
         },
       });
+      if (isRecovering) clearAssociation('contact', scopeId, ownerPropertyId);
       toaster.create({ title: `Contact ${contact ? 'updated' : 'created'}`, type: 'success' });
       onClose();
     } catch (error) {
       if (error instanceof CreatedResourceAssociationError && error.resourceType === 'contact') {
-        setCreatedContactId(error.resourceId);
+        rememberAssociation({
+          resourceType: 'contact',
+          resourceId: error.resourceId,
+          venueId: scopeId,
+          ownerPropertyId,
+        });
         toaster.create({ title: 'Contact created, but not associated', description: 'Retry to associate the existing Contact with this Venue. A second Contact will not be created.', type: 'error' });
         return;
       }
@@ -68,8 +82,16 @@ export const ContactEditorModal: React.FC<{
     }
   };
 
+  const handleClose = () => {
+    if (saveContact.isPending) return;
+    if (isRecovering && !window.confirm(
+      'The Contact has already been created, but its Venue association is incomplete. Close and finish the association later?'
+    )) return;
+    onClose();
+  };
+
   const inputProps = { h: '38px', borderRadius: '11px', fontSize: '12px', disabled: isRecovering } as const;
-  return <Flex position="fixed" inset={0} zIndex={3100} bg={themeColors.modal.backdrop} align="center" justify="center" p={4} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+  return <Flex position="fixed" inset={0} zIndex={3100} bg={themeColors.modal.backdrop} align="center" justify="center" p={4} onMouseDown={(event) => { if (event.target === event.currentTarget) handleClose(); }}>
     <Box w="100%" maxW="720px" maxH="92vh" overflowY="auto" bg="#fff" borderRadius="12px" border="1px solid" borderColor="#1f2937" boxShadow="0 24px 80px rgba(0,0,0,.24)">
       <Flex px={5} py={3} bg="#eef8ff" justify="space-between" align="center" borderBottom="1px solid" borderColor="#1f2937">
         <Text fontSize="18px" fontWeight="700">{contact ? 'Edit Contact' : createdContactId ? 'Finish Contact Association' : 'Create Contact'}</Text>
@@ -81,8 +103,10 @@ export const ContactEditorModal: React.FC<{
             px={isRecovering ? 3 : 0}
             h="36px"
             borderRadius="11px"
-            bg="#8ebcf0"
+            bg="#2563eb"
             color="#fff"
+            _hover={{ bg: '#1d4ed8' }}
+            _disabled={{ bg: '#bfdbfe', color: '#fff', cursor: 'not-allowed', opacity: 1 }}
             disabled={(!isRecovering && !valid) || saveContact.isPending}
             onClick={submit}
           >
@@ -97,9 +121,10 @@ export const ContactEditorModal: React.FC<{
               <Icon name="save" size={18} />
             )}
           </Button>
-          <Button aria-label="Close" minW="36px" w="36px" h="36px" p={0} borderRadius="11px" bg="transparent" border="1px solid" borderColor="#1f2937" onClick={onClose}><Icon name="x" size={18} /></Button>
+          <Button aria-label="Close" minW="36px" w="36px" h="36px" p={0} borderRadius="11px" bg="transparent" color="#111827" border="1px solid" borderColor="#1f2937" _hover={{ bg: '#e5e7eb' }} disabled={saveContact.isPending} onClick={handleClose}><Icon name="x" size={18} color="#111827" /></Button>
         </Flex>
       </Flex>
+      {isRecovering && <Box mx={5} mt={4} p={3} bg="#fff7ed" border="1px solid #fdba74" borderRadius="8px"><Text fontSize="12px" fontWeight="700" color="#9a3412">Contact created, but not associated</Text><Text mt={1} fontSize="11px" color="#9a3412">Retry will associate existing Contact {createdContactId} with this Venue without creating another Contact.</Text></Box>}
       <SimpleGrid columns={{ base: 1, md: 2 }} columnGap={4} rowGap={4} px={5} py={4}>
         <Box><FieldLabel required>Visual</FieldLabel><Input {...inputProps} value={name} onChange={(e) => setName(e.target.value)} borderColor={!name.trim() ? '#f43f5e' : themeColors.input.border} />{!name.trim() && <Text color="#e11d48" fontSize="10px" mt={1}>Required</Text>}</Box>
         <Box><FieldLabel>Type</FieldLabel><chakra.select disabled={isRecovering} value={type} onChange={(e) => setType(e.target.value)} h="38px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="11px" fontSize="12px">{['SUBSCRIBER', 'USER', 'INSTALLER', 'CSR', 'MANAGER', 'BUSINESSOWNER', 'TECHNICIAN', 'CORPORATE', 'UNKNOWN'].map((value) => <option key={value} value={value}>{value}</option>)}</chakra.select></Box>

@@ -5,6 +5,10 @@ import { toaster } from '@/components/ui/toaster';
 import { CreatedResourceAssociationError, parseApiError, useSaveLocation, type LocationDetails, type PropertyScopeType } from '@/api';
 import { themeColors } from '@/theme';
 import { COUNTRY_LIST } from '@/pages/Configuration/components/ConfigurationSectionsCard/countryList';
+import {
+  pendingAssociationKey,
+  usePropertyAssociationRecoveryStore,
+} from '@/stores/propertyAssociationRecoveryStore';
 
 const splitValues = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
 const FieldLabel: React.FC<{ children: React.ReactNode; required?: boolean }> = ({ children, required }) => <Text fontSize="12px" fontWeight="500" mb={1.5}>{children}{required && <Text as="span" color="#e11d48"> *</Text>}</Text>;
@@ -33,7 +37,11 @@ export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scope
   const [buildingName, setBuildingName] = useState(location?.buildingName || '');
   const [geoCode, setGeoCode] = useState(location?.geoCode || '');
   const [note, setNote] = useState('');
-  const [createdLocationId, setCreatedLocationId] = useState('');
+  const recoveryKey = pendingAssociationKey('location', scopeId, ownerPropertyId);
+  const pendingAssociation = usePropertyAssociationRecoveryStore((store) => store.pending[recoveryKey]);
+  const rememberAssociation = usePropertyAssociationRecoveryStore((store) => store.remember);
+  const clearAssociation = usePropertyAssociationRecoveryStore((store) => store.clear);
+  const createdLocationId = !location && scopeType === 'venue' ? pendingAssociation?.resourceId || '' : '';
   const isRecovering = Boolean(createdLocationId);
   const valid = Boolean(name.trim() && addressOne.trim() && city.trim() && state.trim() && postal.trim() && country.trim() && timezone.trim() && ownerPropertyId);
 
@@ -47,12 +55,18 @@ export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scope
         geoCode: geoCode.trim(), phones: splitValues(phones), mobiles: splitValues(mobiles), entity: ownerPropertyId,
         notes: note.trim() ? [{ note: note.trim() }] : undefined,
       } });
+      if (isRecovering) clearAssociation('location', scopeId, ownerPropertyId);
       toaster.create({ title: `Location ${location ? 'updated' : 'created'}`, type: 'success' });
       onSaved?.();
       onClose();
     } catch (error) {
       if (error instanceof CreatedResourceAssociationError && error.resourceType === 'location') {
-        setCreatedLocationId(error.resourceId);
+        rememberAssociation({
+          resourceType: 'location',
+          resourceId: error.resourceId,
+          venueId: scopeId,
+          ownerPropertyId,
+        });
         toaster.create({ title: 'Location created, but not associated', description: 'Retry to associate the existing Location with this Venue. A second Location will not be created.', type: 'error' });
         return;
       }
@@ -60,8 +74,16 @@ export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scope
     }
   };
 
+  const handleClose = () => {
+    if (saveLocation.isPending) return;
+    if (isRecovering && !window.confirm(
+      'The Location has already been created, but its Venue association is incomplete. Close and finish the association later?'
+    )) return;
+    onClose();
+  };
+
   const inputProps = { h: '38px', borderRadius: '11px', fontSize: '12px', disabled: isRecovering } as const;
-  return <Flex position="fixed" inset={0} zIndex={3100} bg={themeColors.modal.backdrop} align="center" justify="center" p={4} onMouseDown={(event) => event.target === event.currentTarget && onClose()}><Box w="100%" maxW="720px" maxH="94vh" overflowY="auto" bg="#fff" borderRadius="12px" border="1px solid" borderColor="#1f2937" boxShadow="0 24px 80px rgba(0,0,0,.24)">
+  return <Flex position="fixed" inset={0} zIndex={3100} bg={themeColors.modal.backdrop} align="center" justify="center" p={4} onMouseDown={(event) => { if (event.target === event.currentTarget) handleClose(); }}><Box w="100%" maxW="720px" maxH="94vh" overflowY="auto" bg="#fff" borderRadius="12px" border="1px solid" borderColor="#1f2937" boxShadow="0 24px 80px rgba(0,0,0,.24)">
     <Flex px={5} py={3} bg="#eef8ff" justify="space-between" align="center" borderBottom="1px solid" borderColor="#1f2937">
       <Text fontSize="18px" fontWeight="700">{location ? 'Edit Location' : createdLocationId ? 'Finish Location Association' : 'Create Location'}</Text>
       <Flex gap={2}>
@@ -72,8 +94,10 @@ export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scope
           px={isRecovering ? 3 : 0}
           h="36px"
           borderRadius="11px"
-          bg="#8ebcf0"
+          bg="#2563eb"
           color="#fff"
+          _hover={{ bg: '#1d4ed8' }}
+          _disabled={{ bg: '#bfdbfe', color: '#fff', cursor: 'not-allowed', opacity: 1 }}
           disabled={(!isRecovering && !valid) || saveLocation.isPending}
           onClick={submit}
         >
@@ -88,9 +112,10 @@ export const LocationEditorModal: React.FC<{ scopeType: PropertyScopeType; scope
             <Icon name="save" size={18} />
           )}
         </Button>
-        <Button aria-label="Close" minW="36px" w="36px" h="36px" p={0} borderRadius="11px" bg="transparent" border="1px solid" borderColor="#1f2937" onClick={onClose}><Icon name="x" size={18} /></Button>
+        <Button aria-label="Close" minW="36px" w="36px" h="36px" p={0} borderRadius="11px" bg="transparent" color="#111827" border="1px solid" borderColor="#1f2937" _hover={{ bg: '#e5e7eb' }} disabled={saveLocation.isPending} onClick={handleClose}><Icon name="x" size={18} color="#111827" /></Button>
       </Flex>
     </Flex>
+    {isRecovering && <Box mx={5} mt={4} p={3} bg="#fff7ed" border="1px solid #fdba74" borderRadius="8px"><Text fontSize="12px" fontWeight="700" color="#9a3412">Location created, but not associated</Text><Text mt={1} fontSize="11px" color="#9a3412">Retry will associate existing Location {createdLocationId} with this Venue without creating another Location.</Text></Box>}
     <SimpleGrid columns={{ base: 1, md: 2 }} columnGap={4} rowGap={4} px={5} py={4}>
       <Box><FieldLabel required>Name</FieldLabel><Input {...inputProps} value={name} onChange={(e) => setName(e.target.value)} borderColor={!name.trim() ? '#f43f5e' : themeColors.input.border} /></Box>
       <Box><FieldLabel>Description</FieldLabel><Input {...inputProps} value={description} onChange={(e) => setDescription(e.target.value)} /></Box>

@@ -452,8 +452,17 @@ export const useSaveContact = () => {
       }
       if (scopeType === 'venue' && data.id) {
         try {
+          let currentContactIds = existingContactIds;
+          if (createdContactId) {
+            const response = await axiosProv.get<ScopeDetails>(
+              `venue/${encodeURIComponent(scopeId)}?withExtendedInfo=true`
+            );
+            currentContactIds = response.data.contacts || [];
+            // A timed-out PUT may already have completed in OWPROV.
+            if (currentContactIds.includes(data.id)) return data;
+          }
           await axiosProv.put(`venue/${encodeURIComponent(scopeId)}`, {
-            contacts: [...new Set([...existingContactIds, data.id])],
+            contacts: [...new Set([...currentContactIds, data.id])],
           });
         } catch (error) {
           throw new CreatedResourceAssociationError('contact', data.id, error);
@@ -463,7 +472,16 @@ export const useSaveContact = () => {
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['scope-details', variables.scopeType, variables.scopeId] });
+      queryClient.invalidateQueries({ queryKey: ['scope-details', 'property', variables.payload.entity] });
       queryClient.invalidateQueries({ queryKey: ['scope-contacts'] });
+    },
+    onError: (error, variables) => {
+      if (!(error instanceof CreatedResourceAssociationError)) return;
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['scope-details', variables.scopeType, variables.scopeId] }),
+        queryClient.invalidateQueries({ queryKey: ['scope-details', 'property', variables.payload.entity] }),
+        queryClient.invalidateQueries({ queryKey: ['scope-contacts'] }),
+      ]);
     },
   });
 };
@@ -491,6 +509,13 @@ export const useSaveLocation = () => {
       }
       if (scopeType === 'venue' && data.id) {
         try {
+          if (createdLocationId) {
+            const response = await axiosProv.get<ScopeDetails>(
+              `venue/${encodeURIComponent(scopeId)}?withExtendedInfo=true`
+            );
+            // A timed-out PUT may already have completed in OWPROV.
+            if (response.data.location === data.id) return data;
+          }
           await axiosProv.put(`venue/${encodeURIComponent(scopeId)}`, { location: data.id });
         } catch (error) {
           throw new CreatedResourceAssociationError('location', data.id, error);
@@ -500,8 +525,18 @@ export const useSaveLocation = () => {
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['scope-details', variables.scopeType, variables.scopeId] });
+      queryClient.invalidateQueries({ queryKey: ['scope-details', 'property', variables.payload.entity] });
       queryClient.invalidateQueries({ queryKey: ['scope-locations'] });
       queryClient.invalidateQueries({ queryKey: ['available-venue-locations', variables.scopeId] });
+    },
+    onError: (error, variables) => {
+      if (!(error instanceof CreatedResourceAssociationError)) return;
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['scope-details', variables.scopeType, variables.scopeId] }),
+        queryClient.invalidateQueries({ queryKey: ['scope-details', 'property', variables.payload.entity] }),
+        queryClient.invalidateQueries({ queryKey: ['scope-locations'] }),
+        queryClient.invalidateQueries({ queryKey: ['available-venue-locations', variables.scopeId] }),
+      ]);
     },
   });
 };

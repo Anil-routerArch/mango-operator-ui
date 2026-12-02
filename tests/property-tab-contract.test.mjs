@@ -183,15 +183,29 @@ test('Property Details editing state is isolated by selected scope', () => {
   );
 });
 
-test('Venue Contact and Location retries reuse resources created before association failure', () => {
+test('Venue Contact and Location association recovery survives modal closure without duplicate creation', () => {
   const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
   const contactContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ContactEditorModal.tsx'), 'utf-8');
   const locationContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'LocationEditorModal.tsx'), 'utf-8');
+  const recoveryStoreContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'stores', 'propertyAssociationRecoveryStore.ts'), 'utf-8');
+  const authStoreContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'stores', 'authStore.ts'), 'utf-8');
 
   assert.ok(apiContent.includes('CreatedResourceAssociationError'));
   assert.ok(apiContent.includes('createdContactId') && apiContent.includes('createdLocationId'));
-  assert.ok(contactContent.includes('setCreatedContactId(error.resourceId)'));
-  assert.ok(locationContent.includes('setCreatedLocationId(error.resourceId)'));
+  assert.ok(apiContent.includes('currentContactIds.includes(data.id)'));
+  assert.ok(apiContent.includes('response.data.location === data.id'));
+  assert.ok(apiContent.match(/onError: \(error, variables\) =>/g)?.length === 2);
+
+  assert.ok(recoveryStoreContent.includes('pendingAssociationKey'));
+  assert.ok(recoveryStoreContent.includes('resourceId: string'));
+  assert.ok(!recoveryStoreContent.includes('primaryEmail') && !recoveryStoreContent.includes('accessPIN'));
+  assert.ok(contactContent.includes("rememberAssociation({\n          resourceType: 'contact'"));
+  assert.ok(locationContent.includes("rememberAssociation({\n          resourceType: 'location'"));
+  assert.ok(contactContent.includes("clearAssociation('contact', scopeId, ownerPropertyId)"));
+  assert.ok(locationContent.includes("clearAssociation('location', scopeId, ownerPropertyId)"));
+  assert.ok(contactContent.includes('disabled={saveContact.isPending}') && contactContent.includes('window.confirm('));
+  assert.ok(locationContent.includes('disabled={saveLocation.isPending}') && locationContent.includes('window.confirm('));
+  assert.ok(authStoreContent.includes('clearPropertyAssociationRecovery();'));
   assert.ok(contactContent.includes('A second Contact will not be created.'));
   assert.ok(locationContent.includes('A second Location will not be created.'));
 });

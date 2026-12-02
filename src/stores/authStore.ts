@@ -8,6 +8,7 @@ import {
   clearAuthenticatedQueryCache,
 } from '@/api';
 import type { User, LoginCredentials, LoginApiResponse } from '@/types/auth';
+import { clearPropertyAssociationRecovery } from './propertyAssociationRecoveryStore';
 
 export interface AuthState {
   token: string | null;
@@ -54,6 +55,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY);
 
     if (!savedToken) {
+      clearPropertyAssociationRecovery();
       clearAuthenticatedQueryCache();
       set({ isInitialized: true, isAuthenticated: false, token: null, user: null });
       return;
@@ -84,6 +86,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       localStorage.removeItem(STORAGE_KEY);
       sessionStorage.removeItem(STORAGE_KEY);
       setApiToken(null);
+      clearPropertyAssociationRecovery();
       clearAuthenticatedQueryCache();
       set({
         token: null,
@@ -99,6 +102,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
    * Executes OWSEC OAuth2 Login Flow.
    */
   login: async (credentials: LoginCredentials, rememberMe = true): Promise<boolean> => {
+    clearPropertyAssociationRecovery();
     set({ isLoading: true, error: null, mfaChallenge: null });
 
     try {
@@ -249,6 +253,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         await axiosSec.delete(`oauth2/${token}`).catch(() => {});
       }
     } finally {
+      clearPropertyAssociationRecovery();
       teardownSessionAndReload();
     }
   },
