@@ -375,3 +375,40 @@ test('Property overview lists factual offline and low-sanity Devices needing att
   assert.ok(devicesApi.includes("queryClient.setQueryData<PropertyMapResponse>(['property-map']"));
   assert.ok(devicesApi.includes("sanity: typeof event.sanity === 'number' ? event.sanity : undefined"));
 });
+
+test('ScopeDevicesTab subscribes beyond visible rows and keeps filtered caches consistent', () => {
+  const devicesTab = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeDevicesTab.tsx'),
+    'utf-8'
+  );
+  const overviewTab = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeOverviewTab.tsx'),
+    'utf-8'
+  );
+  const devicesApi = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
+
+  assert.ok(
+    devicesTab.includes('useDeviceEventsStream(ALL_DEVICES_WILDCARD)'),
+    'ScopeDevicesTab must subscribe with ALL_DEVICES_WILDCARD so empty or paginated filtered lists still receive transitions'
+  );
+  assert.ok(
+    !devicesTab.includes('useDeviceEventsStream(currentSerials)'),
+    'ScopeDevicesTab must not restrict WebSocket subscriptions to current page serials'
+  );
+  assert.ok(
+    overviewTab.includes('useDeviceEventsStream(ALL_DEVICES_WILDCARD)'),
+    'ScopeOverviewTab must subscribe to real-time device events when mounted directly'
+  );
+  assert.ok(
+    devicesApi.includes("export const ALL_DEVICES_WILDCARD = ['*']"),
+    'devices.ts must export ALL_DEVICES_WILDCARD'
+  );
+  assert.ok(
+    devicesApi.includes('!filters?.availability && !filters?.attention'),
+    'WebSocket cache patching must skip availability/attention-filtered scope-devices caches so membership and pagination stay consistent'
+  );
+  assert.ok(
+    devicesApi.includes('scheduleAttentionDevicesRefresh'),
+    'healthcheck events must trigger refresh for attention-filtered scope-devices queries'
+  );
+});

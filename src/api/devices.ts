@@ -22,7 +22,9 @@ import type {
   DeviceNote,
 } from '@/types/device';
 import { normalizePlatformDeviceType } from '@/types/device';
-import type { PropertyMapResponse, ScopedDevicesResponse } from './properties';
+import type { PropertyMapResponse, ScopedDevicesFilters, ScopedDevicesResponse } from './properties';
+
+export const ALL_DEVICES_WILDCARD = ['*'];
 
 // Helper: Normalize serial numbers/MACs to lowercase alphanumeric string
 export const normalizeSerial = (serial: string): string => {
@@ -140,6 +142,7 @@ export const useDeviceEventsStream = (serials: string[]) => {
   const isAuthenticatedRef = useRef(false);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const propertyRefreshTimeoutRef = useRef<number | null>(null);
+  const attentionRefreshTimeoutRef = useRef<number | null>(null);
   const serialsRef = useRef(serials);
   serialsRef.current = serials;
 
@@ -176,6 +179,21 @@ export const useDeviceEventsStream = (serials: string[]) => {
         queryClient.invalidateQueries({ queryKey: ['property-portfolio'] });
         queryClient.invalidateQueries({ queryKey: ['scope-overview'] });
         queryClient.invalidateQueries({ queryKey: ['scope-devices'] });
+      }, 750);
+    };
+
+    const scheduleAttentionDevicesRefresh = () => {
+      if (attentionRefreshTimeoutRef.current !== null) return;
+      attentionRefreshTimeoutRef.current = window.setTimeout(() => {
+        attentionRefreshTimeoutRef.current = null;
+        if (isDisposed) return;
+        queryClient.invalidateQueries({
+          predicate: (query) => {
+            if (query.queryKey[0] !== 'scope-devices') return false;
+            const filters = query.queryKey[3] as ScopedDevicesFilters | undefined;
+            return Boolean(filters?.attention);
+          },
+        });
       }, 750);
     };
 
@@ -325,10 +343,15 @@ export const useDeviceEventsStream = (serials: string[]) => {
             }
           );
 
-          // Real-time update for Scoped Devices query cache (Properties tabs)
+          // Real-time update for unfiltered Scoped Devices query caches.
+          // Filtered queries (availability / attention) rely on server refetch
+          // so membership, totalCount, and totalPages never drift out of sync.
           queryClient.setQueriesData<ScopedDevicesResponse>(
             {
-              predicate: (query) => query.queryKey[0] === 'scope-devices',
+              predicate: (query) => {
+                const filters = query.queryKey[3] as ScopedDevicesFilters | undefined;
+                return query.queryKey[0] === 'scope-devices' && !filters?.availability && !filters?.attention;
+              },
             },
             (old) => {
               if (!old?.devices) return old;
@@ -346,6 +369,7 @@ export const useDeviceEventsStream = (serials: string[]) => {
                   if (event.firmware) copy.firmware = event.firmware;
                   if (event.timestamp) copy.lastContact = event.timestamp;
                 } else if (event.type === 'healthcheck') {
+                  copy.sanity = typeof event.sanity === 'number' ? event.sanity : undefined;
                   if (event.timestamp) copy.lastContact = event.timestamp;
                 }
                 return copy;
@@ -379,9 +403,12 @@ export const useDeviceEventsStream = (serials: string[]) => {
             });
           }
 
-          // Property aggregates depend only on current connection availability.
+          // Property aggregates depend only on current connection availability;
+          // attention-filtered device lists also depend on healthcheck sanity.
           if (event.type === 'connection') {
             schedulePropertyRefresh();
+          } else if (event.type === 'healthcheck') {
+            scheduleAttentionDevicesRefresh();
           }
         } catch (err) {
           console.debug('Failed to parse incoming WebSocket device event:', err);
@@ -412,6 +439,10 @@ export const useDeviceEventsStream = (serials: string[]) => {
       if (propertyRefreshTimeoutRef.current !== null) {
         clearTimeout(propertyRefreshTimeoutRef.current);
         propertyRefreshTimeoutRef.current = null;
+      }
+      if (attentionRefreshTimeoutRef.current !== null) {
+        clearTimeout(attentionRefreshTimeoutRef.current);
+        attentionRefreshTimeoutRef.current = null;
       }
       if (socketRef.current) {
         socketRef.current.close();

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Header } from '@/layout/Header';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { usePropertyMap, usePropertyPortfolio, usePropertyTree, useScopeDetails, useScopedDevices, useDeviceEventsStream, type PropertyMapDevice, type PropertyMapNode, type PropertyScopeType, type PropertyTreeNode, type ScopeSummary } from '@/api';
+import { ALL_DEVICES_WILDCARD, usePropertyMap, usePropertyPortfolio, usePropertyTree, useScopeDetails, useScopedDevices, useDeviceEventsStream, type PropertyMapDevice, type PropertyMapNode, type PropertyScopeType, type PropertyTreeNode, type ScopeSummary } from '@/api';
 import { DeviceHealthBadge } from '@/pages/Devices/components/common/DeviceHealthBadge';
 import { AvailabilityDot } from './ScopeStatus';
 import { PropertyMetricCard } from './PropertyMetricCard';
@@ -164,8 +164,6 @@ const PortfolioRow: React.FC<{
     </>
   );
 };
-
-const ALL_DEVICES_WILDCARD = ['*'];
 
 const SelectionPanel: React.FC<{ node: PropertyTreeNode; attentionDevices: AttentionDevice[]; onClose: () => void; onOpen: () => void }> = ({ node, attentionDevices, onClose, onOpen }) => {
   const navigate = useNavigate();

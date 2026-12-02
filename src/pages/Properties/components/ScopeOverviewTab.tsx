@@ -3,7 +3,7 @@ import { Box, Button, Flex, SimpleGrid, Spinner, Text, VStack } from '@chakra-ui
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { useScopeOverview, type PropertyScopeType, type ScopeOverview } from '@/api';
+import { ALL_DEVICES_WILDCARD, useDeviceEventsStream, useScopeOverview, type PropertyScopeType, type ScopeOverview } from '@/api';
 import { PropertyMetricCard } from './PropertyMetricCard';
 import { formatTimestamp } from '../propertyUtils';
 
@@ -24,6 +24,7 @@ const BreakdownTable: React.FC<{ title: string; emptyText: string; nameHeader: s
 
 export const ScopeOverviewTab: React.FC<{ type: PropertyScopeType; id: string; onOpenScope: (type: PropertyScopeType, id: string) => void }> = ({ type, id, onOpenScope }) => {
   const navigate = useNavigate();
+  useDeviceEventsStream(ALL_DEVICES_WILDCARD);
   const { data, isLoading, isFetching, isError, refetch } = useScopeOverview(type, id);
   if (isLoading) return <Flex minH="300px" align="center" justify="center"><Spinner /></Flex>;
   if (isError || !data) return <VStack py={16}><Icon name="alertTriangle" size={28} /><Text fontWeight="700">Could not load this scope overview</Text><Button onClick={() => refetch()}>Retry</Button></VStack>;
