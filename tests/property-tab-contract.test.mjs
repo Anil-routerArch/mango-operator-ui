@@ -65,12 +65,12 @@ test('PropertyPortfolio.tsx decouples structural tree loading from portfolio ope
     'PropertyPortfolio must merge operational summaries onto the fast structural tree'
   );
   assert.ok(
-    content.includes('mergeTreeWithSummaries(treeNodes, portfolio?.nodes)') &&
+    content.includes('mergeTreeWithSummaries(treeNodes, portfolioInventoryUsable ? portfolio?.nodes : undefined)') &&
       !content.includes('return portfolio.nodes'),
     'Portfolio operational nodes must enrich rather than replace the authorized structural tree'
   );
   assert.ok(
-    content.includes("portfolio?.dataQuality?.state === 'partial'") || content.includes("portfolio.dataQuality.state === 'partial'"),
+    content.includes("portfolioQuality?.state === 'partial'"),
     'PropertyPortfolio must render partial status warning'
   );
   assert.ok(
@@ -480,4 +480,36 @@ test('Map and portfolio preserve unknown counts, data quality, affected-Device s
   assert.ok(portfolioContent.includes('Results may be outdated.'));
   assert.ok(portfolioContent.includes('Device search is temporarily unavailable'));
   assert.ok(portfolioContent.includes('Loading searchable Device inventory'));
+});
+
+test('Portfolio metrics distinguish complete, partial, stale, unavailable, and retained refresh data (Finding 13)', () => {
+  const portfolioContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
+    'utf-8'
+  );
+
+  assert.ok(portfolioContent.includes('portfolioUnavailable'));
+  assert.ok(portfolioContent.includes('portfolioRefreshFailed'));
+  assert.ok(portfolioContent.includes('portfolioIsStale'));
+  assert.ok(portfolioContent.includes('portfolioIsPartial'));
+  assert.ok(portfolioContent.includes("? 'Unavailable'"));
+  assert.ok(portfolioContent.includes("? 'Last known'"));
+  assert.ok(portfolioContent.includes("? 'Partial data'"));
+  assert.ok(portfolioContent.includes("? 'Loading'"));
+  assert.ok(portfolioContent.includes('Showing the last known operational snapshot'));
+  assert.ok(portfolioContent.includes('Operational information is unavailable. Property hierarchy remains accessible.'));
+  assert.ok(portfolioContent.includes('structuralCounts.properties.toLocaleString()'));
+  assert.ok(portfolioContent.includes('countScopes(treeNodes)'));
+  assert.ok(portfolioContent.includes('portfolioInventoryUsable ? portfolio?.nodes : undefined'));
+  assert.ok(portfolioContent.includes('summaryHelper={portfolioMetricHelper}'));
+  assert.ok(
+    portfolioContent.includes('const portfolioInventoryUsable = Boolean(portfolio) && isInventoryAuthoritative(portfolioQuality);'),
+    'a stale refresh must not promote previously incomplete inventory into an authoritative total'
+  );
+  assert.ok(
+    portfolioContent.includes('collect(portfolioTree || []);') &&
+      portfolioContent.includes('summary: summaryMap.get(`${node.type}-${node.id}`)') &&
+      !portfolioContent.includes('summary: summaryMap.get(`${node.type}-${node.id}`) || node.summary'),
+    'operational summaries must come only from the usable portfolio response'
+  );
 });

@@ -31,7 +31,6 @@ const countScopes = (nodes: PropertyTreeNode[], parentType = ''): { properties: 
 };
 
 const mergeTreeWithSummaries = (tree: PropertyTreeNode[], portfolioTree?: PropertyTreeNode[]): PropertyTreeNode[] => {
-  if (!portfolioTree || portfolioTree.length === 0) return tree;
   const summaryMap = new Map<string, ScopeSummary>();
   const collect = (nodes: PropertyTreeNode[]) => {
     for (const node of nodes) {
@@ -41,12 +40,12 @@ const mergeTreeWithSummaries = (tree: PropertyTreeNode[], portfolioTree?: Proper
       collect(node.children || []);
     }
   };
-  collect(portfolioTree);
+  collect(portfolioTree || []);
 
   const apply = (nodes: PropertyTreeNode[]): PropertyTreeNode[] =>
     nodes.map((node) => ({
       ...node,
-      summary: summaryMap.get(`${node.type}-${node.id}`) || node.summary,
+      summary: summaryMap.get(`${node.type}-${node.id}`),
       children: apply(node.children || []),
     }));
 
@@ -176,6 +175,7 @@ const SelectionPanel: React.FC<{
   attentionIsStale?: boolean;
   attentionRefreshFailed?: boolean;
   attentionAsOf?: string;
+  summaryHelper?: string;
   onRetryAttention?: () => void;
   onClose: () => void;
   onOpen: () => void;
@@ -187,6 +187,7 @@ const SelectionPanel: React.FC<{
   attentionIsStale = attentionStatus === 'stale',
   attentionRefreshFailed = false,
   attentionAsOf,
+  summaryHelper,
   onRetryAttention,
   onClose,
   onOpen,
@@ -229,6 +230,7 @@ const SelectionPanel: React.FC<{
       <Flex px={3} borderBottom="1px solid" borderColor={themeColors.panel.divider} overflowX="auto">{tabs.map((item) => <Button key={item.id} bg="transparent" border="none" borderRadius={0} borderBottomWidth="3px" borderBottomStyle="solid" borderBottomColor={tab === item.id ? '#2563eb' : 'transparent'} outline="none" boxShadow="none" _focusVisible={{ outline: 'none', boxShadow: 'none' }} color={tab === item.id ? '#2563eb' : themeColors.text.primary} h="42px" px={2} fontSize="10px" onClick={() => setTab(item.id)}>{item.label}</Button>)}</Flex>
       {tab === 'overview' && (
         <>
+          {summaryHelper && <Text px={3} pt={3} fontSize="10px" color={themeColors.text.muted}>{summaryHelper}</Text>}
           <SimpleGrid columns={3} gap={2} p={3}>
             {[['Properties', childProperties.length], ['Venues', childVenues.length], ['Devices', summary?.totalDevices], ['Online', summary?.onlineDevices], ['Offline', summary?.offlineDevices], ['Unknown', summary?.unknownDevices]].map(([label, value]) => {
               const deviceFilter = label === 'Devices' ? undefined : String(label).toLowerCase() as AttentionReason | 'online' | 'unknown';
@@ -444,12 +446,41 @@ export const PropertyPortfolio: React.FC = () => {
   const [viewMode, setViewMode] = useState<'tree' | 'map'>('tree');
 
   const portfolioAuthError = portfolioError && isAuthorizationError(portfolioErrorObj);
-  const portfolio = portfolioAuthError ? undefined : rawPortfolio;
+  const portfolioQuality = rawPortfolio?.dataQuality;
+  const portfolioUnavailable =
+    portfolioAuthError ||
+    (portfolioError && !rawPortfolio) ||
+    portfolioQuality?.state === 'unavailable';
+  const portfolioRefreshFailed = portfolioError && Boolean(rawPortfolio) && !portfolioUnavailable;
+  const portfolioIsStale =
+    !portfolioUnavailable &&
+    (portfolioRefreshFailed || portfolioQuality?.state === 'stale');
+  const portfolioIsPartial =
+    !portfolioUnavailable &&
+    (portfolioQuality?.state === 'partial' || Boolean(portfolioQuality?.partial));
+  const portfolioAsOf = portfolioQuality?.asOf || portfolioQuality?.generatedAt;
+  const portfolio = portfolioUnavailable ? undefined : rawPortfolio;
+  // Freshness and completeness are independent: a refresh failure may make
+  // existing data stale, but it must never upgrade incomplete inventory into
+  // an authoritative total.
+  const portfolioInventoryUsable = Boolean(portfolio) && isInventoryAuthoritative(portfolioQuality);
+  const portfolioMetricHelper = portfolioUnavailable
+    ? 'Unavailable'
+    : portfolioIsStale
+    ? 'Last known'
+    : portfolioIsPartial
+    ? 'Partial data'
+    : portfolioLoading
+    ? 'Loading'
+    : undefined;
 
   // The hierarchy endpoint is the structural source of truth. Portfolio data
   // can enrich matching nodes with operational summaries but must never
   // replace the independently loaded authorized tree.
-  const nodes = useMemo(() => mergeTreeWithSummaries(treeNodes, portfolio?.nodes), [treeNodes, portfolio?.nodes]);
+  const nodes = useMemo(
+    () => mergeTreeWithSummaries(treeNodes, portfolioInventoryUsable ? portfolio?.nodes : undefined),
+    [treeNodes, portfolioInventoryUsable, portfolio?.nodes]
+  );
   const mapQuality = propertyMap?.dataQuality;
   const mapAuthError = mapError && isAuthorizationError(mapErrorObj);
   const mapHasRetainedData = Boolean(propertyMap) && !mapAuthError && mapQuality?.state !== 'unavailable';
@@ -503,7 +534,7 @@ export const PropertyPortfolio: React.FC = () => {
   const collapsibleKeys = useMemo(() => collectCollapsibleKeys(nodes), [nodes]);
   const allCollapsed = collapsibleKeys.size > 0 && [...collapsibleKeys].every((key) => expanded.has(key));
 
-  const structuralCounts = useMemo(() => countScopes(nodes), [nodes]);
+  const structuralCounts = useMemo(() => countScopes(treeNodes), [treeNodes]);
   const currentSelected = selected ? (findTreeNode(nodes, selected.type, selected.id) || nodes[0]) : nodes[0];
   const panelSelection = panelOpen ? currentSelected : undefined;
   const visible = useMemo(() => filterNodes(nodes, normalizedQuery, type, deviceScopeKeys), [nodes, normalizedQuery, type, deviceScopeKeys]);
@@ -534,34 +565,47 @@ export const PropertyPortfolio: React.FC = () => {
       primaryAction={{ label: 'Create', onClick: () => setCreateOpen(true) }}
     />
     {isInitialLoading ? <Flex minH="430px" align="center" justify="center"><Spinner /></Flex> : hasFatalError ? <VStack minH="430px" justify="center"><Icon name="alertTriangle" size={30} /><Text fontWeight="700">Could not load Properties</Text><Text fontSize="11px">{treeErrorObj instanceof Error ? treeErrorObj.message : 'Hierarchy unavailable'}</Text><Button onClick={handleRefresh}>Retry</Button></VStack> : <>
-      {portfolioError && nodes.length > 0 && (
+      {portfolioUnavailable && nodes.length > 0 && (
         <Flex mb={3} p={3} bg="#fff1f2" border="1px solid" borderColor="#fecdd3" borderRadius="7px" justify="space-between" align="center">
           <Flex gap={2} align="center">
             <Icon name="alertTriangle" size={17} color="#e11d48" />
-            <Text fontSize="11px" color="#9f1239">Operational status is temporarily unavailable. Hierarchy remains accessible.</Text>
+            <Text fontSize="11px" color="#9f1239">Operational information is unavailable. Property hierarchy remains accessible.</Text>
           </Flex>
           <Button size="xs" variant="outline" onClick={() => refetchPortfolio()}>Retry Status</Button>
         </Flex>
       )}
-      {portfolio?.dataQuality?.state === 'partial' && (
+      {portfolioIsStale && (
+        <Flex mb={3} p={3} bg="#fffbeb" border="1px solid" borderColor="#fde68a" borderRadius="7px" justify="space-between" align="center" gap={2}>
+          <Flex gap={2} align="center">
+            <Icon name="alertTriangle" size={17} color="#d97706" />
+            <Text fontSize="11px" color="#92400e">
+              {portfolioRefreshFailed ? 'Refresh failed. ' : ''}
+              Showing the last known operational snapshot{portfolioAsOf ? ` (${formatTimestamp(portfolioAsOf)})` : ''}. Status may be outdated.
+            </Text>
+          </Flex>
+          <Button size="xs" variant="outline" borderColor="#fcd34d" color="#92400e" onClick={() => refetchPortfolio()}>Retry Status</Button>
+        </Flex>
+      )}
+      {portfolioIsPartial && (
         <Flex mb={3} p={3} bg={themeColors.status.pending.bg} border="1px solid" borderColor={themeColors.status.pending.border} borderRadius="7px" gap={2}>
           <Icon name="alertTriangle" size={17} color={themeColors.status.pending.text} />
           <Text fontSize="11px">Some live status batches or inventory records are unavailable. Unknown Devices are not counted as Offline.</Text>
         </Flex>
       )}
       <SimpleGrid columns={{ base: 1, sm: 2, xl: 7 }} gap={3} mb={4}>
-        <PropertyMetricCard label="Properties" value={(portfolio?.propertyCount ?? structuralCounts.properties).toLocaleString()} icon="building" />
-        <PropertyMetricCard label="Total Venues" value={(portfolio?.venueCount ?? structuralCounts.venues).toLocaleString()} icon="landmark" tone="#0d9488" />
-        <PropertyMetricCard label="Nested Venues" value={(portfolio?.nestedVenueCount ?? structuralCounts.nested).toLocaleString()} icon="layers" tone="#0284c7" />
+        <PropertyMetricCard label="Properties" value={structuralCounts.properties.toLocaleString()} icon="building" />
+        <PropertyMetricCard label="Total Venues" value={structuralCounts.venues.toLocaleString()} icon="landmark" tone="#0d9488" />
+        <PropertyMetricCard label="Nested Venues" value={structuralCounts.nested.toLocaleString()} icon="layers" tone="#0284c7" />
         <PropertyMetricCard
           label="Total Devices"
-          value={portfolio?.summary?.totalDevices != null ? portfolio.summary.totalDevices.toLocaleString() : (portfolioLoading ? '—' : '—')}
+          value={portfolio?.summary?.totalDevices != null && portfolioInventoryUsable ? portfolio.summary.totalDevices.toLocaleString() : '—'}
+          helper={portfolioMetricHelper}
           icon="device"
           tone="#4f46e5"
         />
-        <PropertyMetricCard label="Online" value={portfolio?.summary?.onlineDevices?.toLocaleString() ?? '—'} icon="wifi" tone="#16a34a" />
-        <PropertyMetricCard label="Offline" value={portfolio?.summary?.offlineDevices?.toLocaleString() ?? '—'} icon="power" tone="#dc2626" />
-        <PropertyMetricCard label="Unknown" value={portfolio?.summary?.unknownDevices?.toLocaleString() ?? '—'} icon="info" tone="#64748b" />
+        <PropertyMetricCard label="Online" value={portfolio?.summary?.onlineDevices?.toLocaleString() ?? '—'} helper={portfolioMetricHelper} icon="wifi" tone="#16a34a" />
+        <PropertyMetricCard label="Offline" value={portfolio?.summary?.offlineDevices?.toLocaleString() ?? '—'} helper={portfolioMetricHelper} icon="power" tone="#dc2626" />
+        <PropertyMetricCard label="Unknown" value={portfolio?.summary?.unknownDevices?.toLocaleString() ?? '—'} helper={portfolioMetricHelper} icon="info" tone="#64748b" />
       </SimpleGrid>
       <Flex gap={2} mb={normalizedQuery ? 2 : 4} flexWrap="wrap" align="center">
         <Flex flex="1" minW="260px" position="relative" align="center"><Box position="absolute" left="11px"><Icon name="search" size={16} /></Box><Input h="40px" pl="36px" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search scope name, ID, Device name, or serial" bg="#fff" /></Flex>
@@ -641,14 +685,14 @@ export const PropertyPortfolio: React.FC = () => {
           <Box overflowX="auto"><Box as="table" w="100%" minW="720px" borderCollapse="collapse"><Box as="thead" bg={themeColors.canvas.bg}><Box as="tr">{['Scope / Name', 'Devices', 'Online', 'Offline', 'Unknown', ''].map((label) => <Box as="th" key={label} px={3} py={label === 'Scope / Name' ? 1.5 : 3} textAlign="left" fontSize="10px" color={themeColors.text.muted}>{label === 'Scope / Name' ? <Flex align="center" gap={2}><Button aria-label={allCollapsed ? 'Expand all scopes' : 'Collapse all scopes'} title={normalizedQuery ? 'Clear search to change expansion' : allCollapsed ? 'Expand all scopes' : 'Collapse all scopes'} size="xs" minW="28px" w="28px" h="28px" p={0} variant="outline" disabled={Boolean(normalizedQuery) || collapsibleKeys.size === 0} onClick={() => setExpanded(allCollapsed ? new Set() : new Set(collapsibleKeys))}><Box transform={allCollapsed ? 'rotate(90deg)' : 'rotate(-90deg)'} transition="transform 0.15s ease"><Icon name="chevronsRight" size={14} /></Box></Button><Text as="span" fontSize="10px">{label}</Text></Flex> : label}</Box>)}</Box></Box><Box as="tbody">{visible.map((node) => <PortfolioRow key={`${node.type}-${node.id}`} node={node} depth={0} selected={currentSelected} attentionByScope={attentionByScope} attentionAvailable={attentionAvailable} expanded={effectiveCollapsed} onToggle={(key) => setExpanded((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onSelect={(node) => { setSelected(node); setPanelOpen(true); }} onOpen={openNode} />)}</Box></Box></Box>
           {visible.length === 0 && <Text py={12} textAlign="center" fontSize="12px" color={themeColors.text.muted}>No matching scopes.</Text>}
         </Box>
-        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
+        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} summaryHelper={portfolioMetricHelper} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
       </SimpleGrid> : <SimpleGrid columns={{ base: 1, xl: panelSelection ? 3 : 1 }} gap={4} alignItems="start">
         <Box gridColumn={{ xl: panelSelection ? 'span 2' : 'span 1' }} borderRadius="10px" overflow="hidden">
           <PropertyTreeMap
             nodes={nodes}
             portfolioTotalDevices={portfolio?.summary?.totalDevices ?? null}
             portfolioDataQuality={portfolio?.dataQuality}
-            portfolioError={portfolioError}
+            portfolioError={portfolioUnavailable || portfolioRefreshFailed}
             selected={currentSelected}
             onSelect={(node) => {
               setSelected(node);
@@ -657,7 +701,7 @@ export const PropertyPortfolio: React.FC = () => {
             onOpen={openNode}
           />
         </Box>
-        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}-map`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
+        {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}-map`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} summaryHelper={portfolioMetricHelper} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
       </SimpleGrid>}
     </>}
     {createOpen && <ScopeEditorModal selected={currentSelected} onClose={() => setCreateOpen(false)} onCreated={(createdType: PropertyScopeType, id: string) => { setCreateOpen(false); navigate(`/properties/${createdType}/${encodeURIComponent(id)}/details`); }} />}
