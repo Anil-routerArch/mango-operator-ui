@@ -431,13 +431,12 @@ export const useAvailableVenueLocations = (venueId?: string) =>
 export const useSaveContact = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ contactId, createdContactId, payload, scopeType, scopeId, existingContactIds = [] }: {
+    mutationFn: async ({ contactId, createdContactId, payload, scopeType, scopeId }: {
       contactId?: string;
       createdContactId?: string;
       payload: ContactInput;
       scopeType: PropertyScopeType;
       scopeId: string;
-      existingContactIds?: string[];
     }) => {
       if (contactId) {
         const { data } = await axiosProv.put<ContactDetails>(`contact/${encodeURIComponent(contactId)}`, payload);
@@ -452,15 +451,12 @@ export const useSaveContact = () => {
       }
       if (scopeType === 'venue' && data.id) {
         try {
-          let currentContactIds = existingContactIds;
-          if (createdContactId) {
-            const response = await axiosProv.get<ScopeDetails>(
-              `venue/${encodeURIComponent(scopeId)}?withExtendedInfo=true`
-            );
-            currentContactIds = response.data.contacts || [];
-            // A timed-out PUT may already have completed in OWPROV.
-            if (currentContactIds.includes(data.id)) return data;
-          }
+          const response = await axiosProv.get<ScopeDetails>(
+            `venue/${encodeURIComponent(scopeId)}?withExtendedInfo=true`
+          );
+          const currentContactIds = response.data.contacts || [];
+          // Avoid duplicate association or overwriting if a prior timed-out PUT already succeeded.
+          if (currentContactIds.includes(data.id)) return data;
           await axiosProv.put(`venue/${encodeURIComponent(scopeId)}`, {
             contacts: [...new Set([...currentContactIds, data.id])],
           });

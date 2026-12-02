@@ -17,10 +17,9 @@ export const ContactEditorModal: React.FC<{
   scopeType: PropertyScopeType;
   scopeId: string;
   ownerPropertyId: string;
-  existingContactIds: string[];
   contact?: ContactDetails;
   onClose: () => void;
-}> = ({ scopeType, scopeId, ownerPropertyId, existingContactIds, contact, onClose }) => {
+}> = ({ scopeType, scopeId, ownerPropertyId, contact, onClose }) => {
   const saveContact = useSaveContact();
   const [name, setName] = useState(contact?.name || '');
   const [type, setType] = useState(contact?.type || 'SUBSCRIBER');
@@ -54,7 +53,7 @@ export const ContactEditorModal: React.FC<{
     if (!valid && !isRecovering) return;
     try {
       await saveContact.mutateAsync({
-        contactId: contact?.id, createdContactId: createdContactId || undefined, scopeType, scopeId, existingContactIds,
+        contactId: contact?.id, createdContactId: createdContactId || undefined, scopeType, scopeId,
         payload: {
           name: name.trim(), type, salutation, title: title.trim(), firstname: firstname.trim(),
           lastname: lastname.trim(), initials: initials.trim(), visual: contact?.visual || '',

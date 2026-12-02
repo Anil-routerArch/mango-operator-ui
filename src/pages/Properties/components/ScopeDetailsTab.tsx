@@ -200,7 +200,7 @@ export const ScopeDetailsTab: React.FC<{
           {(data.notes || []).length ? (data.notes || []).map((note, index) => <Box key={`${note.created}-${index}`} py={2} borderBottom="1px solid" borderColor={themeColors.panel.divider}><Text fontSize="12px">{note.note}</Text><Text fontSize="10px" color={themeColors.text.muted}>{note.createdBy || note.author || 'Unknown'} · {formatTimestamp(note.created)}</Text></Box>) : <Text fontSize="12px" color={themeColors.text.muted}>No Notes recorded.</Text>}
         </Box>
       </SimpleGrid>
-      {contactEditorOpen && <ContactEditorModal scopeType={type} scopeId={id} ownerPropertyId={effectiveOwnerPropertyId} existingContactIds={contactIds} contact={contactEditor || undefined} onClose={() => setContactEditorOpen(false)} />}
+      {contactEditorOpen && <ContactEditorModal scopeType={type} scopeId={id} ownerPropertyId={effectiveOwnerPropertyId} contact={contactEditor || undefined} onClose={() => setContactEditorOpen(false)} />}
       {locationEditorOpen && <LocationEditorModal scopeType={type} scopeId={id} ownerPropertyId={effectiveOwnerPropertyId} location={locationEditor || undefined} onSaved={() => { if (type === 'venue') setDraftLocation(undefined); void refetch(); }} onClose={() => setLocationEditorOpen(false)} />}
     </VStack>
   );

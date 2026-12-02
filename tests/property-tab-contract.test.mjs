@@ -192,6 +192,11 @@ test('Venue Contact and Location association recovery survives modal closure wit
 
   assert.ok(apiContent.includes('CreatedResourceAssociationError'));
   assert.ok(apiContent.includes('createdContactId') && apiContent.includes('createdLocationId'));
+  assert.ok(!apiContent.includes('existingContactIds'));
+  assert.match(
+    apiContent,
+    /useSaveContact[\s\S]*?if \(scopeType === 'venue' && data\.id\) \{\s*try \{\s*const response = await axiosProv\.get<ScopeDetails>\(/
+  );
   assert.ok(apiContent.includes('currentContactIds.includes(data.id)'));
   assert.ok(apiContent.includes('response.data.location === data.id'));
   assert.ok(apiContent.match(/onError: \(error, variables\) =>/g)?.length === 2);
