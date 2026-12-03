@@ -101,8 +101,8 @@ test('PropertyPortfolio.tsx decouples structural tree loading from portfolio ope
     'PropertyPortfolio must render partial status warning'
   );
   assert.ok(
-    apiContent.includes("query.state.data?.dataQuality?.state === 'stale' ? 2500 : 30_000"),
-    'Property Portfolio must use bounded polling with fast stale recovery'
+    apiContent.includes('propertyPollingInterval(query, 30_000)'),
+    'Property Portfolio must use bounded polling with backoff and jitter for stale recovery'
   );
   assert.ok(
     !content.includes('ALL_DEVICES_WILDCARD') && !content.includes('useDeviceEventsStream('),
@@ -141,25 +141,30 @@ test('Property operational queries use bounded polling and fast stale recovery',
     'utf-8'
   );
   assert.ok(
-    apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 30_000)"),
-    'Portfolio must refresh normally every 30s and recover stale snapshots every 2.5s'
+    apiContent.includes('refetchInterval: (query) => propertyPollingInterval(query, 30_000)'),
+    'Portfolio must refresh normally every 30s and use bounded stale recovery'
   );
   assert.ok(
-    apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 60_000)"),
-    'Map must refresh normally every 60s and recover stale snapshots every 2.5s'
+    apiContent.includes('refetchInterval: (query) => propertyPollingInterval(query, 60_000)'),
+    'Map must refresh normally every 60s and use bounded stale recovery'
   );
   assert.ok(
-    (apiContent.match(/refetchIntervalInBackground: false/g) || []).length >= 3,
+    (apiContent.match(/refetchIntervalInBackground: false/g) || []).length >= 5,
     'Property polling must pause while the browser tab is in the background'
   );
   assert.ok(
-    apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000)"),
-    'useScopeOverview must use bounded periodic polling (15s) and fast stale recovery (2.5s) instead of wildcard WebSockets'
+    (apiContent.match(/refetchInterval: \(query\) => propertyPollingInterval\(query, 15_000\)/g) || []).length >= 2,
+    'scope Overview and Devices must poll every 15s and use bounded stale recovery'
   );
   assert.ok(
-    (apiContent.match(/query\.state\.data\?\.dataQuality\?\.state === 'stale' \? 2500 : 15_000/g) || []).length >= 2 &&
-      !apiContent.includes('return filters.attention || filters.availability || (data && data.totalPages > 1) ? 15_000 : false;'),
-    'scoped Devices must prioritize stale recovery and reconcile whole-scope summaries every 15s regardless of visible filters'
+    apiContent.includes('PROPERTY_STALE_RECOVERY_INTERVAL = 2_500') &&
+      apiContent.includes('PROPERTY_MAX_RECOVERY_INTERVAL = 30_000') &&
+      apiContent.includes('new WeakMap<object, PropertyRecoveryProgress>()') &&
+      apiContent.includes('previous.dataUpdatedAt !== query.state.dataUpdatedAt') &&
+      apiContent.includes('previous.errorUpdateCount !== query.state.errorUpdateCount') &&
+      apiContent.includes('consecutiveDegradedResults - 1') &&
+      apiContent.includes('Math.random()'),
+    'stale recovery must accumulate successful stale results and failed cycles with bounded jitter'
   );
   assert.equal(
     portfolioContent.includes("portfolio?.dataQuality?.state === 'stale'") && portfolioContent.includes('setTimeout('),
@@ -176,7 +181,7 @@ test('single-page scoped Device filters still reconcile whole-scope counters', (
   );
 
   assert.ok(
-    apiContent.includes("query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000") &&
+    apiContent.includes('refetchInterval: (query) => propertyPollingInterval(query, 15_000)') &&
       apiContent.includes('refetchIntervalInBackground: false'),
     'the active scoped Devices query must poll independently of result count and filters'
   );
@@ -184,6 +189,14 @@ test('single-page scoped Device filters still reconcile whole-scope counters', (
     devicesContent.includes('useDeviceEventsStream(currentSerials)'),
     'live subscriptions must remain bounded to currently visible Device serials'
   );
+});
+
+test('Property structural tree reconciles changes made by other operators', () => {
+  const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
+  const propertyTreeHook = apiContent.match(/export const usePropertyTree[\s\S]*?export const usePropertyPortfolio/)?.[0] || '';
+
+  assert.ok(propertyTreeHook.includes('refetchInterval: 60_000'));
+  assert.ok(propertyTreeHook.includes('refetchIntervalInBackground: false'));
 });
 
 test('property tree normalization removes embedded Device identity collections', () => {

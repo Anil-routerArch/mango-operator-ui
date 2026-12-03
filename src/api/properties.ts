@@ -83,6 +83,62 @@ export const isInventoryAuthoritative = (quality?: DataQuality): boolean => {
   return quality.state === 'complete' || quality.state === 'stale';
 };
 
+const PROPERTY_STALE_RECOVERY_INTERVAL = 2_500;
+const PROPERTY_MAX_RECOVERY_INTERVAL = 30_000;
+
+type PropertyPollingQuery<T extends { dataQuality?: DataQuality }> = {
+  state: {
+    data?: T;
+    dataUpdatedAt: number;
+    errorUpdateCount: number;
+  };
+};
+
+type PropertyRecoveryProgress = {
+  dataUpdatedAt: number;
+  errorUpdateCount: number;
+  consecutiveDegradedResults: number;
+};
+
+// Query objects are stable for the lifetime of their cache entries. Weak keys
+// let recovery state disappear with the React Query cache instead of creating
+// another persistent client-side cache.
+const propertyRecoveryProgress = new WeakMap<object, PropertyRecoveryProgress>();
+
+export const propertyPollingInterval = <T extends { dataQuality?: DataQuality }>(
+  query: PropertyPollingQuery<T>,
+  normalInterval: number
+): number => {
+  if (query.state.data?.dataQuality?.state !== 'stale') {
+    propertyRecoveryProgress.delete(query);
+    return normalInterval;
+  }
+
+  const previous = propertyRecoveryProgress.get(query);
+  const observedNewResult =
+    !previous ||
+    previous.dataUpdatedAt !== query.state.dataUpdatedAt ||
+    previous.errorUpdateCount !== query.state.errorUpdateCount;
+  const consecutiveDegradedResults = observedNewResult
+    ? (previous?.consecutiveDegradedResults || 0) + 1
+    : previous.consecutiveDegradedResults;
+
+  propertyRecoveryProgress.set(query, {
+    dataUpdatedAt: query.state.dataUpdatedAt,
+    errorUpdateCount: query.state.errorUpdateCount,
+    consecutiveDegradedResults,
+  });
+
+  const backoffStep = Math.min(Math.max(consecutiveDegradedResults - 1, 0), 4);
+  const backoff = Math.min(
+    PROPERTY_STALE_RECOVERY_INTERVAL * (2 ** backoffStep),
+    PROPERTY_MAX_RECOVERY_INTERVAL
+  );
+  // Desynchronize operators recovering from the same downstream outage.
+  const jittered = Math.round(backoff * (0.9 + Math.random() * 0.2));
+  return Math.min(jittered, PROPERTY_MAX_RECOVERY_INTERVAL);
+};
+
 export interface ScopeOverview {
   id: string;
   type: PropertyScopeType;
@@ -309,6 +365,8 @@ export const usePropertyTree = () =>
       return normalizeTree(data.nodes);
     },
     staleTime: 60_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
 
@@ -320,7 +378,7 @@ export const usePropertyPortfolio = (enabled = true) =>
       return { ...data, nodes: normalizeTree(data.nodes) };
     },
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 30_000),
+    refetchInterval: (query) => propertyPollingInterval(query, 30_000),
     refetchIntervalInBackground: false,
     retry: 1,
     enabled,
@@ -334,7 +392,7 @@ export const usePropertyMap = (enabled = true) =>
       return data;
     },
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 60_000),
+    refetchInterval: (query) => propertyPollingInterval(query, 60_000),
     refetchIntervalInBackground: false,
     retry: 1,
     enabled,
@@ -350,7 +408,7 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
     },
     enabled: Boolean(type && id),
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000),
+    refetchInterval: (query) => propertyPollingInterval(query, 15_000),
     refetchIntervalInBackground: false,
   });
 
@@ -375,8 +433,7 @@ export const useScopedDevices = (
     // Summary counters cover the entire scope, while the WebSocket subscribes
     // only to Devices visible in the current filtered page. Reconcile the
     // aggregate snapshot independently so off-page events cannot stale it.
-    refetchInterval: (query) =>
-      query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000,
+    refetchInterval: (query) => propertyPollingInterval(query, 15_000),
     refetchIntervalInBackground: false,
   });
 
