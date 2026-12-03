@@ -157,14 +157,32 @@ test('Property operational queries use bounded polling and fast stale recovery',
     'useScopeOverview must use bounded periodic polling (15s) and fast stale recovery (2.5s) instead of wildcard WebSockets'
   );
   assert.ok(
-    apiContent.includes("if (data?.dataQuality?.state === 'stale') return 2500;") &&
-      apiContent.includes('return filters.attention || filters.availability || (data && data.totalPages > 1) ? 15_000 : false;'),
-    'scoped Devices must prioritize stale recovery and poll fresh data only when filtered or multi-page'
+    (apiContent.match(/query\.state\.data\?\.dataQuality\?\.state === 'stale' \? 2500 : 15_000/g) || []).length >= 2 &&
+      !apiContent.includes('return filters.attention || filters.availability || (data && data.totalPages > 1) ? 15_000 : false;'),
+    'scoped Devices must prioritize stale recovery and reconcile whole-scope summaries every 15s regardless of visible filters'
   );
   assert.equal(
     portfolioContent.includes("portfolio?.dataQuality?.state === 'stale'") && portfolioContent.includes('setTimeout('),
     false,
     'PropertyPortfolio must not duplicate the query hook stale-refresh timer'
+  );
+});
+
+test('single-page scoped Device filters still reconcile whole-scope counters', () => {
+  const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
+  const devicesContent = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeDevicesTab.tsx'),
+    'utf-8'
+  );
+
+  assert.ok(
+    apiContent.includes("query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000") &&
+      apiContent.includes('refetchIntervalInBackground: false'),
+    'the active scoped Devices query must poll independently of result count and filters'
+  );
+  assert.ok(
+    devicesContent.includes('useDeviceEventsStream(currentSerials)'),
+    'live subscriptions must remain bounded to currently visible Device serials'
   );
 });
 

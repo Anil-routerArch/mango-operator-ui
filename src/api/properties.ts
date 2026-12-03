@@ -372,11 +372,12 @@ export const useScopedDevices = (
     enabled: Boolean(type && id),
     placeholderData: (previous) => previous,
     staleTime: 30_000,
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (data?.dataQuality?.state === 'stale') return 2500;
-      return filters.attention || filters.availability || (data && data.totalPages > 1) ? 15_000 : false;
-    },
+    // Summary counters cover the entire scope, while the WebSocket subscribes
+    // only to Devices visible in the current filtered page. Reconcile the
+    // aggregate snapshot independently so off-page events cannot stale it.
+    refetchInterval: (query) =>
+      query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000,
+    refetchIntervalInBackground: false,
   });
 
 export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>
