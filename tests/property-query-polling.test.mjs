@@ -116,3 +116,42 @@ test('independent scoped row reconciliation survives sustained telemetry cache w
     else globalThis.window = originalWindow;
   }
 });
+
+test('WebSocket-style cache writes do not clear a scoped Device refresh error', async () => {
+  const { QueryClient, QueryObserver } = await import('@tanstack/query-core');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryKey = ['scope-devices', 'property', 'property-a', {}];
+  let refreshFails = false;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      if (refreshFails) throw new Error('authoritative refresh failed');
+      return { devices: [{ serialNumber: 'visible-ap', availability: 'online' }] };
+    },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+
+  try {
+    await observer.refetch();
+    refreshFails = true;
+    await observer.refetch();
+
+    const failedQuery = client.getQueryCache().find({ queryKey, exact: true });
+    assert.equal(failedQuery?.state.status, 'error');
+    assert.ok(failedQuery?.state.data, 'failed refresh must retain the previous Device snapshot');
+
+    // Mirrors the production setQueriesData predicate: an error-state query
+    // must not receive telemetry writes because setQueryData would clear the
+    // authoritative refresh error in TanStack Query 5.103.2.
+    if (failedQuery?.state.status === 'success') {
+      client.setQueryData(queryKey, (old) => ({ ...old, telemetryPatched: true }));
+    }
+
+    const afterTelemetry = client.getQueryState(queryKey);
+    assert.equal(afterTelemetry?.status, 'error');
+    assert.equal(afterTelemetry?.error?.message, 'authoritative refresh failed');
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});

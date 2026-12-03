@@ -516,6 +516,10 @@ test('ScopeDevicesTab uses currentSerials with filtered/paginated polling and ke
     'WebSocket cache patching must skip availability/attention-filtered scope-devices caches so membership and pagination stay consistent'
   );
   assert.ok(
+    devicesApi.includes("query.state.status === 'success'"),
+    'WebSocket cache patching must not clear authoritative scoped Device refresh errors'
+  );
+  assert.ok(
     devicesApi.includes('scheduleAttentionDevicesRefresh'),
     'healthcheck events must trigger refresh for attention-filtered scope-devices queries'
   );

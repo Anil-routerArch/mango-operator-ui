@@ -382,7 +382,10 @@ export const useDeviceEventsStream = (serials: string[]) => {
         {
           predicate: (query) => {
             const filters = query.queryKey[3] as ScopedDevicesFilters | undefined;
-            return query.queryKey[0] === 'scope-devices' && !filters?.availability && !filters?.attention;
+            return query.queryKey[0] === 'scope-devices' &&
+              query.state.status === 'success' &&
+              !filters?.availability &&
+              !filters?.attention;
           },
         },
         (old) => {
