@@ -317,7 +317,8 @@ export const usePropertyPortfolio = (enabled = true) =>
       return { ...data, nodes: normalizeTree(data.nodes) };
     },
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : false),
+    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 30_000),
+    refetchIntervalInBackground: false,
     retry: 1,
     enabled,
   });
@@ -330,7 +331,8 @@ export const usePropertyMap = (enabled = true) =>
       return data;
     },
     staleTime: 30_000,
-    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : false),
+    refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 60_000),
+    refetchIntervalInBackground: false,
     retry: 1,
     enabled,
   });
@@ -346,6 +348,7 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
     enabled: Boolean(type && id),
     staleTime: 30_000,
     refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000),
+    refetchIntervalInBackground: false,
   });
 
 export const useScopedDevices = (

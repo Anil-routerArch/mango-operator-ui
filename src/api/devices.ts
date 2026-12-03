@@ -24,8 +24,6 @@ import type {
 import { normalizePlatformDeviceType } from '@/types/device';
 import type { PropertyMapResponse, ScopedDevicesFilters, ScopedDevicesResponse } from './properties';
 
-export const ALL_DEVICES_WILDCARD = ['*'];
-
 // Helper: Normalize serial numbers/MACs to lowercase alphanumeric string
 export const normalizeSerial = (serial: string): string => {
   return serial.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();

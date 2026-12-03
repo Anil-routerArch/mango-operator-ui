@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Header } from '@/layout/Header';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { ALL_DEVICES_WILDCARD, isAuthorizationError, isInventoryAuthoritative, usePropertyMap, usePropertyPortfolio, usePropertyTree, useScopeDetails, useScopedDevices, useDeviceEventsStream, type PropertyMapDevice, type PropertyMapNode, type PropertyScopeType, type PropertyTreeNode, type ScopeSummary } from '@/api';
+import { isAuthorizationError, isInventoryAuthoritative, usePropertyMap, usePropertyPortfolio, usePropertyTree, useScopeDetails, useScopedDevices, type PropertyMapDevice, type PropertyMapNode, type PropertyScopeType, type PropertyTreeNode, type ScopeSummary } from '@/api';
 import { DeviceHealthBadge } from '@/pages/Devices/components/common/DeviceHealthBadge';
 import { AvailabilityDot } from './ScopeStatus';
 import { PropertyMetricCard } from './PropertyMetricCard';
@@ -448,8 +448,6 @@ export const PropertyPortfolio: React.FC = () => {
   const { data: treeNodes = [], isLoading: treeLoading, isError: treeError, error: treeErrorObj, refetch: refetchTree } = usePropertyTree();
   const { data: rawPortfolio, isLoading: portfolioLoading, isError: portfolioError, error: portfolioErrorObj, refetch: refetchPortfolio } = usePropertyPortfolio(!treeLoading && !treeError);
   const { data: propertyMap, isLoading: mapLoading, isError: mapError, error: mapErrorObj, refetch: refetchMap } = usePropertyMap(!treeLoading && !treeError);
-  // Subscribe to real-time events for all authorized devices in the portfolio
-  useDeviceEventsStream(ALL_DEVICES_WILDCARD);
   const [query, setQuery] = useState('');
   const [type, setType] = useState('');
   const [selected, setSelected] = useState<PropertyTreeNode>();

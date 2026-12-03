@@ -74,8 +74,12 @@ test('PropertyPortfolio.tsx decouples structural tree loading from portfolio ope
     'PropertyPortfolio must render partial status warning'
   );
   assert.ok(
-    apiContent.includes("query.state.data?.dataQuality?.state === 'stale' ? 2500 : false"),
-    'Property Portfolio must handle stale status through query-managed background refresh'
+    apiContent.includes("query.state.data?.dataQuality?.state === 'stale' ? 2500 : 30_000"),
+    'Property Portfolio must use bounded polling with fast stale recovery'
+  );
+  assert.ok(
+    !content.includes('ALL_DEVICES_WILDCARD') && !content.includes('useDeviceEventsStream('),
+    'Property Portfolio must not subscribe the browser to fleet-wide raw Device telemetry'
   );
 });
 
@@ -103,20 +107,23 @@ test('Property refresh and scope mutations keep all dependent views synchronized
   );
 });
 
-test('all Property operational queries retry only while backend data is stale', () => {
+test('Property operational queries use bounded polling and fast stale recovery', () => {
   const apiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'properties.ts'), 'utf-8');
   const portfolioContent = fs.readFileSync(
     path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
     'utf-8'
   );
-  const staleIntervals = apiContent.match(
-    /refetchInterval: \(query\) => \(query\.state\.data\?\.dataQuality\?\.state === 'stale' \? 2500 : false\)/g
-  ) || [];
-
-  assert.equal(
-    staleIntervals.length,
-    2,
-    'Portfolio and Map queries must recover stale snapshots without polling complete data'
+  assert.ok(
+    apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 30_000)"),
+    'Portfolio must refresh normally every 30s and recover stale snapshots every 2.5s'
+  );
+  assert.ok(
+    apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 60_000)"),
+    'Map must refresh normally every 60s and recover stale snapshots every 2.5s'
+  );
+  assert.ok(
+    (apiContent.match(/refetchIntervalInBackground: false/g) || []).length >= 3,
+    'Property polling must pause while the browser tab is in the background'
   );
   assert.ok(
     apiContent.includes("refetchInterval: (query) => (query.state.data?.dataQuality?.state === 'stale' ? 2500 : 15_000)"),
