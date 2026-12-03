@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Button, Flex, Input, SimpleGrid, Spinner, Text, Textarea, VStack, chakra } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
 import { toaster } from '@/components/ui/toaster';
@@ -10,13 +10,14 @@ interface Props {
   selected?: PropertyTreeNode;
   initialType?: PropertyScopeType;
   contextual?: boolean;
+  parentAvailable: boolean;
   onClose: () => void;
   onCreated: (type: PropertyScopeType, id: string) => void;
 }
 
-export const ScopeEditorModal: React.FC<Props> = ({ selected, initialType, contextual = false, onClose, onCreated }) => {
+export const ScopeEditorModal: React.FC<Props> = ({ selected, initialType, contextual = false, parentAvailable, onClose, onCreated }) => {
   const create = useCreateScope();
-  const [type, setType] = useState<PropertyScopeType>(initialType || (selected?.type === 'venue' ? 'venue' : 'property'));
+  const [type, setType] = useState<PropertyScopeType | undefined>(initialType || (selected?.type === 'venue' ? 'venue' : undefined));
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [note, setNote] = useState('');
@@ -38,31 +39,35 @@ export const ScopeEditorModal: React.FC<Props> = ({ selected, initialType, conte
       ? ['property', 'venue']
       : ['venue'];
   }, [selected, parentDetails]);
+  useEffect(() => {
+    // Resolve the initial choice once. Never coerce it later when hierarchy
+    // refreshes or permissions change while the form contains unsaved input.
+    if (!type && allowedTypes.length > 0) setType(allowedTypes[0]);
+  }, [allowedTypes, type]);
   const selectedParent = selected;
-  const effectiveType = allowedTypes.includes(type) ? type : (allowedTypes[0] || type);
-  const creationReady = Boolean(selectedParent && allowedTypes.includes(effectiveType));
+  const creationReady = Boolean(selectedParent && parentAvailable && type && allowedTypes.includes(type));
 
   const submit = async () => {
-    if (!name.trim() || !selectedParent || !allowedTypes.includes(effectiveType)) return;
+    if (!name.trim() || !selectedParent || !parentAvailable || !type || !allowedTypes.includes(type)) return;
     try {
       const result = await create.mutateAsync({
-        type: effectiveType,
+        type,
         name: name.trim(),
         description: description.trim(),
-        parentProperty: effectiveType === 'property' ? selectedParent.id : undefined,
-        parentOperatorId: effectiveType === 'property' ? parentDetails?.operatorId : undefined,
-        property: effectiveType === 'venue' && selectedParent.type === 'property' ? selectedParent.id : undefined,
-        parentVenue: effectiveType === 'venue' && selectedParent.type === 'venue' ? selectedParent.id : undefined,
+        parentProperty: type === 'property' ? selectedParent.id : undefined,
+        parentOperatorId: type === 'property' ? parentDetails?.operatorId : undefined,
+        property: type === 'venue' && selectedParent.type === 'property' ? selectedParent.id : undefined,
+        parentVenue: type === 'venue' && selectedParent.type === 'venue' ? selectedParent.id : undefined,
         note: note.trim(),
         sourceIP: sourceIP.split(',').map((value) => value.trim()).filter(Boolean),
         deviceRules: { rrm, rcOnly, firmwareUpgrade },
-        location: effectiveType === 'venue' ? location : undefined,
+        location: type === 'venue' ? location : undefined,
       });
-      toaster.create({ title: `${effectiveType === 'property' ? 'Property' : 'Venue'} created`, type: 'success' });
-      onCreated(effectiveType, result.id);
+      toaster.create({ title: `${type === 'property' ? 'Property' : 'Venue'} created`, type: 'success' });
+      onCreated(type, result.id);
     } catch (error) {
       toaster.create({
-        title: `Could not create ${effectiveType === 'property' ? 'Property' : 'Venue'}`,
+        title: `Could not create ${type === 'property' ? 'Property' : 'Venue'}`,
         description: parseApiError(error, 'The selected parent may not support this hierarchy operation'),
         type: 'error',
       });
@@ -73,13 +78,14 @@ export const ScopeEditorModal: React.FC<Props> = ({ selected, initialType, conte
     <Flex position="fixed" inset={0} zIndex={3000} bg={themeColors.modal.backdrop} align="center" justify="center" p={4} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <Box w="100%" maxW="900px" maxH="92vh" overflowY="auto" bg="#fff" borderRadius="12px" border="1px solid" borderColor={themeColors.modal.border} boxShadow="0 24px 80px rgba(0,0,0,.24)">
         <Flex px={6} py={4} justify="space-between" align="center" borderBottom="1px solid" borderColor={themeColors.panel.divider} bg="#eef8ff">
-          <Box><Text fontSize="20px" fontWeight="750">Create {contextual ? 'Sub-' : ''}{effectiveType === 'property' ? 'Property' : 'Venue'}</Text><Text fontSize="11px" color={themeColors.text.muted}>Create a managed scope in the authorized OWPROV hierarchy.</Text></Box>
+          <Box><Text fontSize="20px" fontWeight="750">Create {contextual ? 'Sub-' : ''}{type === 'property' ? 'Property' : type === 'venue' ? 'Venue' : 'Scope'}</Text><Text fontSize="11px" color={themeColors.text.muted}>Create a managed scope in the authorized OWPROV hierarchy.</Text></Box>
           <Flex gap={2}><Button aria-label="Save" w="34px" h="34px" minW="34px" p={0} bg="#8ebcf0" color="#fff" disabled={!name.trim() || !creationReady || create.isPending} onClick={submit}>{create.isPending ? <Spinner size="xs" /> : <Icon name="save" size={16} />}</Button><Button aria-label="Close" w="34px" h="34px" minW="34px" p={0} variant="outline" onClick={onClose}><Icon name="x" size={16} /></Button></Flex>
         </Flex>
         <VStack p={6} align="stretch" gap={5}>
+          {!parentAvailable && <Box role="alert" px={4} py={3} border="1px solid #fdba74" borderRadius="7px" bg="#fff7ed"><Text fontSize="12px" fontWeight="700" color="#9a3412">The selected parent is no longer available.</Text><Text mt={1} fontSize="11px" color="#9a3412">Close this dialog and choose another parent. Your current input has not been submitted.</Text></Box>}
           <Text fontSize="16px" fontWeight="700">Details</Text>
-          {!contextual && <SimpleGrid columns={{ base: 1, md: 2 }} gap={4}><Box><Text fontSize="11px" fontWeight="700" mb={1}>Type *</Text><chakra.select value={effectiveType} onChange={(e) => setType(e.target.value as PropertyScopeType)} disabled={allowedTypes.length <= 1} h="40px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="5px">{allowedTypes.map((allowedType) => <option key={allowedType} value={allowedType}>{allowedType === 'property' ? 'Property' : 'Venue'}</option>)}</chakra.select></Box><Box><Text fontSize="11px" fontWeight="700" mb={1}>Parent {effectiveType === 'property' ? 'Property' : 'scope'} *</Text><Input value={selectedParent ? `${selectedParent.name} (${selectedParent.type === 'property' ? 'Property' : 'Venue'})` : ''} disabled /></Box></SimpleGrid>}
-          {effectiveType === 'property' ? <>
+          {!contextual && <SimpleGrid columns={{ base: 1, md: 2 }} gap={4}><Box><Text fontSize="11px" fontWeight="700" mb={1}>Type *</Text><chakra.select value={type || ''} onChange={(e) => setType(e.target.value as PropertyScopeType)} disabled={allowedTypes.length <= 1 || !parentAvailable} h="40px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="5px"><option value="" disabled>Select type</option>{allowedTypes.map((allowedType) => <option key={allowedType} value={allowedType}>{allowedType === 'property' ? 'Property' : 'Venue'}</option>)}</chakra.select></Box><Box><Text fontSize="11px" fontWeight="700" mb={1}>Parent {type === 'property' ? 'Property' : 'scope'} *</Text><Input value={selectedParent ? `${selectedParent.name} (${selectedParent.type === 'property' ? 'Property' : 'Venue'})` : ''} disabled /></Box></SimpleGrid>}
+          {type === 'property' ? <>
             <Box><Text fontSize="11px" fontWeight="700" mb={1}>Name *</Text><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={128} autoFocus /></Box>
             <Box><Text fontSize="11px" fontWeight="700" mb={1}>Description</Text><Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} /></Box>
             <Box><Text fontSize="11px" fontWeight="700" mb={1}>Note</Text><Input value={note} onChange={(e) => setNote(e.target.value)} /></Box>

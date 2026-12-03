@@ -3,7 +3,7 @@ import { Box, Button, Flex, Input, SimpleGrid, Spinner, Text, VStack, chakra } f
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { useScopedDevices, useDeviceEventsStream, type PropertyScopeType } from '@/api';
+import { useScopedDevices, useScopeOverview, useDeviceEventsStream, type PropertyScopeType } from '@/api';
 import { AvailabilityDot } from './ScopeStatus';
 import { PropertyMetricCard } from './PropertyMetricCard';
 
@@ -41,6 +41,11 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
     attention: attention || undefined,
     type: deviceType || undefined,
   });
+  // Keep whole-scope counters on an independently polled cache key. Routine
+  // WebSocket patches update visible rows without resetting this timer.
+  const { data: scopeOverview } = useScopeOverview(type, id);
+  const scopeSummary = scopeOverview?.summary ?? data?.summary;
+  const scopeDataQuality = scopeOverview?.dataQuality ?? data?.dataQuality;
 
   useEffect(() => {
     if (isPlaceholderData || !data) return;
@@ -68,24 +73,24 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
 
   return (
     <VStack align="stretch" gap={4}>
-      {data?.dataQuality?.state === 'partial' && (
+      {scopeDataQuality?.state === 'partial' && (
         <Flex p={3} bg={themeColors.status.pending.bg} border="1px solid" borderColor={themeColors.status.pending.border} borderRadius="6px" gap={2}>
           <Icon name="alertTriangle" size={17} color={themeColors.status.pending.text} />
           <Text fontSize="12px">Some live statuses are unavailable. Unknown Devices are not counted as Offline.</Text>
         </Flex>
       )}
-      {data?.dataQuality?.state === 'stale' && (
+      {scopeDataQuality?.state === 'stale' && (
         <Flex p={3} bg="#fffbeb" border="1px solid" borderColor="#fde68a" borderRadius="6px" gap={2}>
           <Icon name="alertTriangle" size={17} color="#d97706" />
-          <Text fontSize="12px" color="#92400e">Status was measured as of {data.dataQuality.asOf || 'recently'} and may be stale.</Text>
+          <Text fontSize="12px" color="#92400e">Status was measured as of {scopeDataQuality.asOf || 'recently'} and may be stale.</Text>
         </Flex>
       )}
       <Flex justify="space-between" align="flex-end"><Box><Text fontSize="20px" fontWeight="700">Devices</Text><Text fontSize="11px" color={themeColors.text.muted}>Devices assigned anywhere in this scope.</Text></Box></Flex>
-      {data && <SimpleGrid columns={{ base: 1, sm: 2, xl: 4 }} gap={3}>
-        <PropertyMetricCard label="Total Devices" value={data.summary.totalDevices != null ? data.summary.totalDevices.toLocaleString() : '—'} icon="device" tone="#4f46e5" onClick={() => applyDeviceFilter()} />
-        <PropertyMetricCard label="Online" value={data.summary.onlineDevices != null ? data.summary.onlineDevices.toLocaleString() : '—'} icon="wifi" tone="#16a34a" onClick={() => applyDeviceFilter('online')} />
-        <PropertyMetricCard label="Offline" value={data.summary.offlineDevices != null ? data.summary.offlineDevices.toLocaleString() : '—'} icon="power" tone="#dc2626" onClick={() => applyDeviceFilter('offline')} />
-        <PropertyMetricCard label="Unknown" value={data.summary.unknownDevices != null ? data.summary.unknownDevices.toLocaleString() : '—'} icon="info" tone="#64748b" onClick={() => applyDeviceFilter('unknown')} />
+      {scopeSummary && <SimpleGrid columns={{ base: 1, sm: 2, xl: 4 }} gap={3}>
+        <PropertyMetricCard label="Total Devices" value={scopeSummary.totalDevices.toLocaleString()} icon="device" tone="#4f46e5" onClick={() => applyDeviceFilter()} />
+        <PropertyMetricCard label="Online" value={scopeSummary.onlineDevices.toLocaleString()} icon="wifi" tone="#16a34a" onClick={() => applyDeviceFilter('online')} />
+        <PropertyMetricCard label="Offline" value={scopeSummary.offlineDevices.toLocaleString()} icon="power" tone="#dc2626" onClick={() => applyDeviceFilter('offline')} />
+        <PropertyMetricCard label="Unknown" value={scopeSummary.unknownDevices.toLocaleString()} icon="info" tone="#64748b" onClick={() => applyDeviceFilter('unknown')} />
       </SimpleGrid>}
       <Flex gap={2} flexWrap="wrap" align="center">
         <Flex position="relative" align="center" flex="1" minW="230px">

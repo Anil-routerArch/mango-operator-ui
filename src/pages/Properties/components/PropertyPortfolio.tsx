@@ -453,7 +453,7 @@ export const PropertyPortfolio: React.FC = () => {
   const [selected, setSelected] = useState<PropertyTreeNode>();
   const [panelOpen, setPanelOpen] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createTarget, setCreateTarget] = useState<PropertyTreeNode>();
   const [viewMode, setViewMode] = useState<'tree' | 'map'>('tree');
 
   const portfolioAuthError = portfolioError && isAuthorizationError(portfolioErrorObj);
@@ -538,7 +538,11 @@ export const PropertyPortfolio: React.FC = () => {
   const allCollapsed = collapsibleKeys.size > 0 && [...collapsibleKeys].every((key) => expanded.has(key));
 
   const structuralCounts = useMemo(() => countScopes(treeNodes), [treeNodes]);
-  const currentSelected = selected ? (findTreeNode(nodes, selected.type, selected.id) || nodes[0]) : nodes[0];
+  // Never replace an explicitly selected scope with the first hierarchy node.
+  // A disappearing selection must become unavailable rather than silently
+  // changing the target of an in-progress action.
+  const currentSelected = selected ? findTreeNode(nodes, selected.type, selected.id) : nodes[0];
+  const createTargetAvailable = Boolean(createTarget && findTreeNode(nodes, createTarget.type, createTarget.id));
   const panelSelection = panelOpen ? currentSelected : undefined;
   const visible = useMemo(() => filterNodes(nodes, normalizedQuery, type, deviceScopeKeys), [nodes, normalizedQuery, type, deviceScopeKeys]);
   const effectiveCollapsed = normalizedQuery ? new Set<string>() : expanded;
@@ -565,7 +569,7 @@ export const PropertyPortfolio: React.FC = () => {
       title="Properties"
       subtitle="Explore Properties, Venues, nested Venues, and Devices in a hierarchical view."
       onRefresh={handleRefresh}
-      primaryAction={{ label: 'Create', onClick: () => setCreateOpen(true) }}
+      primaryAction={{ label: 'Create', onClick: () => currentSelected && setCreateTarget({ ...currentSelected }) }}
     />
     {isInitialLoading ? <Flex minH="430px" align="center" justify="center"><Spinner /></Flex> : hasFatalError ? <VStack minH="430px" justify="center"><Icon name="alertTriangle" size={30} /><Text fontWeight="700">Could not load Properties</Text><Text fontSize="11px">{treeErrorObj instanceof Error ? treeErrorObj.message : 'Hierarchy unavailable'}</Text><Button onClick={handleRefresh}>Retry</Button></VStack> : <>
       {portfolioUnavailable && nodes.length > 0 && (
@@ -707,6 +711,6 @@ export const PropertyPortfolio: React.FC = () => {
         {panelSelection && <SelectionPanel key={`${panelSelection.type}-${panelSelection.id}-map`} node={panelSelection} attentionDevices={attentionAvailable ? (attentionByScope.get(`${panelSelection.type}-${panelSelection.id}`) || []) : []} attentionStatus={attentionStatus} attentionIsPartial={attentionIsPartial} attentionIsStale={attentionIsStale} attentionRefreshFailed={mapRefreshFailed} attentionAsOf={attentionAsOf} summaryHelper={portfolioMetricHelper} onRetryAttention={mapError ? () => refetchMap() : undefined} onClose={() => setPanelOpen(false)} onOpen={() => openNode(panelSelection)} />}
       </SimpleGrid>}
     </>}
-    {createOpen && <ScopeEditorModal selected={currentSelected} onClose={() => setCreateOpen(false)} onCreated={(createdType: PropertyScopeType, id: string) => { setCreateOpen(false); navigate(`/properties/${createdType}/${encodeURIComponent(id)}/details`); }} />}
+    {createTarget && <ScopeEditorModal selected={createTarget} parentAvailable={createTargetAvailable} onClose={() => setCreateTarget(undefined)} onCreated={(createdType: PropertyScopeType, id: string) => { setCreateTarget(undefined); navigate(`/properties/${createdType}/${encodeURIComponent(id)}/details`); }} />}
   </Box>;
 };

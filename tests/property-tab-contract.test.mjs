@@ -189,6 +189,12 @@ test('single-page scoped Device filters still reconcile whole-scope counters', (
     devicesContent.includes('useDeviceEventsStream(currentSerials)'),
     'live subscriptions must remain bounded to currently visible Device serials'
   );
+  assert.ok(
+    devicesContent.includes('const { data: scopeOverview } = useScopeOverview(type, id)') &&
+      devicesContent.includes('const scopeSummary = scopeOverview?.summary ?? data?.summary') &&
+      devicesContent.includes('scopeSummary.onlineDevices.toLocaleString()'),
+    'whole-scope metric cards must use the independently polled Overview cache rather than WebSocket-mutated rows'
+  );
 });
 
 test('Property structural tree reconciles changes made by other operators', () => {
