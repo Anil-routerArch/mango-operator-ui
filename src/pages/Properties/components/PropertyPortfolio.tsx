@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Button, Flex, Input, SimpleGrid, Spinner, Text, VStack, chakra } from '@chakra-ui/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Header } from '@/layout/Header';
 import { Icon } from '@/components/icons/Icon';
@@ -199,7 +200,8 @@ const SelectionPanel: React.FC<{
   const { data: devices, isLoading: devicesLoading, isError: devicesError, refetch: refetchDevices } = useScopedDevices(
     node.type,
     node.id,
-    { pageIndex: 0, pageSize: 25 }
+    { pageIndex: 0, pageSize: 25 },
+    { enabled: tab === 'devices', refetchInterval: 15_000 }
   );
   const summary = node.summary;
   const childProperties = node.children.filter((child) => child.type === 'property');
@@ -445,6 +447,7 @@ const SelectionPanel: React.FC<{
 
 export const PropertyPortfolio: React.FC = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data: treeNodes = [], isLoading: treeLoading, isError: treeError, error: treeErrorObj, refetch: refetchTree } = usePropertyTree();
   const { data: rawPortfolio, isLoading: portfolioLoading, isError: portfolioError, error: portfolioErrorObj, refetch: refetchPortfolio } = usePropertyPortfolio(!treeLoading && !treeError);
   const { data: propertyMap, isLoading: mapLoading, isError: mapError, error: mapErrorObj, refetch: refetchMap } = usePropertyMap(!treeLoading && !treeError);
@@ -558,6 +561,12 @@ export const PropertyPortfolio: React.FC = () => {
     refetchTree();
     refetchPortfolio();
     refetchMap();
+    if (currentSelected) {
+      void queryClient.invalidateQueries({
+        queryKey: ['scope-devices', currentSelected.type, currentSelected.id],
+        refetchType: 'active',
+      });
+    }
   };
 
   const isInitialLoading = treeLoading && nodes.length === 0;

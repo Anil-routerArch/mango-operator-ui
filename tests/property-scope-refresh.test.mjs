@@ -14,6 +14,14 @@ test('manual Device refresh actions reconcile rows and independent scope counter
     path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'ScopeDevicesTab.tsx'),
     'utf-8'
   );
+  const portfolio = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx'),
+    'utf-8'
+  );
+  const propertiesApi = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'api', 'properties.ts'),
+    'utf-8'
+  );
 
   assert.match(
     page,
@@ -54,5 +62,17 @@ test('manual Device refresh actions reconcile rows and independent scope counter
       devicesTab.includes('retainedTableData.totalCount.toLocaleString()') &&
       devicesTab.includes('retainedTableData.totalPages'),
     'authorization and not-found failures must hide cached pagination metadata together with rows'
+  );
+  assert.ok(
+    propertiesApi.includes('options: { enabled?: boolean; refetchInterval?: number | false } = {}') &&
+      propertiesApi.includes('enabled: Boolean(type && id) && options.enabled !== false') &&
+      propertiesApi.includes('refetchInterval: options.refetchInterval ?? false'),
+    'scoped Device consumers must be able to opt into bounded polling without restoring global duplicate polling'
+  );
+  assert.ok(
+    portfolio.includes("{ enabled: tab === 'devices', refetchInterval: 15_000 }") &&
+      portfolio.includes("queryKey: ['scope-devices', currentSelected.type, currentSelected.id]") &&
+      portfolio.includes("refetchType: 'active'"),
+    'the selected Portfolio preview must poll only while its Devices tab is active and join manual Portfolio refresh'
   );
 });

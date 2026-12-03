@@ -415,7 +415,8 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
 export const useScopedDevices = (
   type?: PropertyScopeType,
   id?: string,
-  filters: ScopedDevicesFilters = {}
+  filters: ScopedDevicesFilters = {},
+  options: { enabled?: boolean; refetchInterval?: number | false } = {}
 ) =>
   useQuery({
     queryKey: ['scope-devices', type, id, filters],
@@ -427,9 +428,11 @@ export const useScopedDevices = (
       );
       return requireCompleteScopedDevicesResponse(data);
     },
-    enabled: Boolean(type && id),
+    enabled: Boolean(type && id) && options.enabled !== false,
     placeholderData: (previous) => previous,
     staleTime: 30_000,
+    refetchInterval: options.refetchInterval ?? false,
+    refetchIntervalInBackground: false,
     // ScopeDevicesTab owns an independent visibility-aware reconciliation
     // timer because WebSocket cache writes can postpone QueryObserver polling.
   });

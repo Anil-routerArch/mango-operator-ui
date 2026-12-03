@@ -155,3 +155,38 @@ test('WebSocket-style cache writes do not clear a scoped Device refresh error', 
     client.clear();
   }
 });
+
+test('active Portfolio Device preview reconciles inventory changes on a bounded interval', async () => {
+  const originalWindow = globalThis.window;
+  globalThis.window = {};
+  const { QueryClient, QueryObserver } = await import('@tanstack/query-core');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryKey = ['scope-devices', 'property', 'property-a', { pageIndex: 0, pageSize: 25 }];
+  let venue = 'venue-a';
+  let fetches = 0;
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => ({
+      devices: [{ serialNumber: 'ap-1', venueName: venue }],
+      fetchNumber: ++fetches,
+    }),
+    refetchInterval: 25,
+    refetchIntervalInBackground: true,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    venue = 'venue-b';
+    await new Promise((resolve) => setTimeout(resolve, 90));
+
+    const latest = client.getQueryData(queryKey);
+    assert.ok(fetches >= 3, `expected preview reconciliation; received ${fetches} fetches`);
+    assert.equal(latest?.devices?.[0]?.venueName, 'venue-b');
+  } finally {
+    unsubscribe();
+    client.clear();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});

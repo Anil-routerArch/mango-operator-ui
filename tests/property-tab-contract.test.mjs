@@ -183,8 +183,11 @@ test('single-page scoped Device filters still reconcile whole-scope counters', (
   assert.ok(
     devicesContent.includes('SCOPED_DEVICE_RECONCILIATION_INTERVAL = 15_000') &&
       devicesContent.includes('window.setInterval') &&
-      !/export const useScopedDevices[\s\S]*?refetchInterval:/.test(apiContent.match(/export const useScopedDevices[\s\S]*?export const useScopeDetails/)?.[0] || ''),
-    'the active scoped Devices query must use only the independent reconciliation timer'
+      apiContent.includes('refetchInterval: options.refetchInterval ?? false') &&
+      !apiContent.match(/export const useScopedDevices[\s\S]*?export const useScopeDetails/)?.[0].includes(
+        'propertyPollingInterval(query, 15_000)'
+      ),
+    'the main Devices workspace must own its independent timer while other consumers can explicitly opt into polling'
   );
   assert.ok(
     devicesContent.includes('useDeviceEventsStream(currentSerials)'),
@@ -512,7 +515,7 @@ test('ScopeDevicesTab uses currentSerials with filtered/paginated polling and ke
     'ScopeDevicesTab and ScopeOverviewTab must not subscribe with wildcard * across 50k devices'
   );
   assert.ok(
-    devicesApi.includes('!filters?.availability && !filters?.attention'),
+    /!filters\?\.availability\s*&&\s*!filters\?\.attention/.test(devicesApi),
     'WebSocket cache patching must skip availability/attention-filtered scope-devices caches so membership and pagination stay consistent'
   );
   assert.ok(
