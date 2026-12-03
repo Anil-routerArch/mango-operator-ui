@@ -471,9 +471,9 @@ export const PropertyPortfolio: React.FC = () => {
     (portfolioQuality?.state === 'partial' || Boolean(portfolioQuality?.partial));
   const portfolioAsOf = portfolioQuality?.asOf || portfolioQuality?.generatedAt;
   const portfolio = portfolioUnavailable ? undefined : rawPortfolio;
-  // Freshness and completeness are independent: a refresh failure may make
-  // existing data stale, but it must never upgrade incomplete inventory into
-  // an authoritative total.
+  // MDU fails closed when OWPROV inventory cannot be resolved. Partial
+  // successful responses describe OWGW status gaps, so inventory totals can
+  // remain usable while availability retains its partial warning.
   const portfolioInventoryUsable = Boolean(portfolio) && isInventoryAuthoritative(portfolioQuality);
   const portfolioMetricHelper = portfolioUnavailable
     ? 'Unavailable'
@@ -500,18 +500,10 @@ export const PropertyPortfolio: React.FC = () => {
     mapQuality?.state === 'unavailable';
   const mapRefreshFailed = mapError && mapHasRetainedData;
   const mapIsStale = mapRefreshFailed || mapQuality?.state === 'stale';
-  const mapInventoryExplicitlyPartial =
-    mapQuality?.state === 'partial' ||
-    Boolean(mapQuality?.partial) ||
-    Boolean(mapQuality?.errors?.some((err) => err.source === 'owprov')) ||
-    mapQuality?.authoritativeCounts?.inventory === false;
   const mapInventoryAuthoritative =
-    !mapUnavailable && !mapRefreshFailed && Boolean(propertyMap) && isInventoryAuthoritative(mapQuality);
-  const mapSearchPartial = !mapUnavailable && (
-    mapInventoryExplicitlyPartial
-      ? mapQuality?.authoritativeCounts?.inventory !== true
-      : !mapInventoryAuthoritative && !mapIsStale
-  );
+    !mapUnavailable && Boolean(propertyMap) && isInventoryAuthoritative(mapQuality);
+  const mapSearchPartial =
+    !mapUnavailable && Boolean(propertyMap) && !mapInventoryAuthoritative;
   const attentionIsPartial = !mapUnavailable && (
     mapSearchPartial ||
     mapQuality?.state === 'partial' ||

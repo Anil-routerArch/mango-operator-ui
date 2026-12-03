@@ -56,10 +56,6 @@ export interface DataQuality {
   state: 'complete' | 'partial' | 'stale' | 'unavailable';
   partial?: boolean;
   statusComplete?: boolean;
-  authoritativeCounts?: {
-    inventory?: boolean;
-    availability?: boolean;
-  };
   unknownDeviceCount?: number;
   asOf?: string;
   generatedAt?: string;
@@ -71,13 +67,20 @@ export const isInventoryAuthoritative = (quality?: DataQuality): boolean => {
   if (!quality || quality.state === 'unavailable') {
     return false;
   }
-  if (typeof quality.authoritativeCounts?.inventory === 'boolean') {
-    return quality.authoritativeCounts.inventory;
-  }
-  if (quality.errors?.some((err) => err.source === 'owprov')) {
+
+  const errors = quality.errors || [];
+  if (errors.some((error) => error.source !== 'owgw')) {
     return false;
   }
-  return quality.state === 'complete' && !quality.partial;
+
+  // MDU fails the Property request when authorized OWPROV inventory cannot be
+  // resolved. A successful partial response therefore represents incomplete
+  // OWGW operational status only; its inventory and scope totals remain usable.
+  if (quality.state === 'partial' || quality.partial) {
+    return errors.length > 0 && errors.every((error) => error.source === 'owgw');
+  }
+
+  return quality.state === 'complete' || quality.state === 'stale';
 };
 
 export interface ScopeOverview {

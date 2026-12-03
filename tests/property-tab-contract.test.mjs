@@ -43,6 +43,33 @@ test('properties.ts declares factual numeric availability counts in ScopeSummary
   );
 });
 
+test('OWGW-only partial status keeps Property inventory totals authoritative', () => {
+  const propertiesApiPath = path.join(ROOT_DIR, 'src', 'api', 'properties.ts');
+  const portfolioPath = path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx');
+  const apiContent = fs.readFileSync(propertiesApiPath, 'utf-8');
+  const portfolioContent = fs.readFileSync(portfolioPath, 'utf-8');
+
+  assert.ok(
+    apiContent.includes("errors.some((error) => error.source !== 'owgw')") &&
+      apiContent.includes("errors.length > 0 && errors.every((error) => error.source === 'owgw')"),
+    'partial responses containing only OWGW status errors must retain authoritative inventory'
+  );
+  assert.ok(
+    apiContent.includes("quality.state === 'complete' || quality.state === 'stale'"),
+    'complete and retained stale inventory snapshots must remain usable'
+  );
+  assert.equal(
+    apiContent.includes('authoritativeCounts'),
+    false,
+    'the UI contract must not require metadata that MDU does not emit'
+  );
+  assert.ok(
+    portfolioContent.includes('!mapInventoryAuthoritative') &&
+      !portfolioContent.includes('authoritativeCounts'),
+    'Map inventory completeness must use the shared MDU contract helper'
+  );
+});
+
 test('PropertyPortfolio.tsx decouples structural tree loading from portfolio operational stats', () => {
   const portfolioPath = path.join(ROOT_DIR, 'src', 'pages', 'Properties', 'components', 'PropertyPortfolio.tsx');
   const content = fs.readFileSync(portfolioPath, 'utf-8');
@@ -467,11 +494,13 @@ test('Map and portfolio preserve unknown counts, data quality, affected-Device s
     'utf-8'
   );
 
-  // Conservative authoritative inventory check: requires explicit inventory authority or complete non-partial state,
-  // and rejects missing, unavailable, partial, stale, or OWPROV-error inventory by default.
+  // MDU returns an error when OWPROV inventory cannot be resolved. Its partial
+  // successful responses contain only OWGW status errors, so structural totals
+  // remain authoritative while availability is explicitly partial.
   assert.ok(propertiesApi.includes('export const isInventoryAuthoritative'));
-  assert.ok(propertiesApi.includes("err.source === 'owprov'"));
-  assert.ok(propertiesApi.includes("return quality.state === 'complete' && !quality.partial;"));
+  assert.ok(propertiesApi.includes("error.source !== 'owgw'"));
+  assert.ok(propertiesApi.includes("errors.every((error) => error.source === 'owgw')"));
+  assert.ok(propertiesApi.includes("quality.state === 'complete' || quality.state === 'stale'"));
 
   // Map never computes fallback counts from partial devices or ?? 0, and synthetic root never sums child counts.
   assert.ok(mapContent.includes('deviceCount: number | null;'));
