@@ -56,3 +56,63 @@ test('scoped row telemetry cannot postpone independent overview reconciliation',
     else globalThis.window = originalWindow;
   }
 });
+
+test('independent scoped row reconciliation survives sustained telemetry cache writes', async () => {
+  const packageJsonPath = path.resolve(
+    import.meta.dirname,
+    '..',
+    'node_modules',
+    '@tanstack',
+    'query-core',
+    'package.json'
+  );
+  const installedVersion = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')).version;
+  assert.equal(installedVersion, '5.103.2');
+
+  const originalWindow = globalThis.window;
+  globalThis.window = {};
+  const { QueryClient, QueryObserver } = await import('@tanstack/query-core');
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryKey = ['scope-devices', 'property', 'property-a', { type: 'switch' }];
+  let rowFetches = 0;
+  const rowObserver = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => ({
+      devices: [{ serialNumber: 'visible-switch', source: 'snapshot' }],
+      fetchNumber: ++rowFetches,
+    }),
+    // This observer interval is intentionally shorter than the independent
+    // timer. Sustained cache writes postpone it in TanStack Query 5.103.2.
+    refetchInterval: 25,
+    refetchIntervalInBackground: true,
+  });
+  const unsubscribe = rowObserver.subscribe(() => {});
+
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const telemetryTimer = setInterval(() => {
+      client.setQueryData(queryKey, (old) => ({
+        ...old,
+        telemetryPatch: Date.now(),
+      }));
+    }, 5);
+    const reconciliationTimer = setInterval(() => {
+      void rowObserver.refetch({ cancelRefetch: false });
+    }, 30);
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    clearInterval(telemetryTimer);
+    clearInterval(reconciliationTimer);
+
+    assert.ok(
+      rowFetches >= 4,
+      `expected bounded authoritative row reconciliation during sustained telemetry; received ${rowFetches} fetches`
+    );
+  } finally {
+    unsubscribe();
+    client.clear();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});

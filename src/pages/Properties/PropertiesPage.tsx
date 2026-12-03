@@ -74,7 +74,10 @@ export const PropertiesPage: React.FC = () => {
     if (activeTab === 'overview' || activeTab === 'scopes') {
       refreshes.push(queryClient.invalidateQueries({ queryKey: ['scope-overview', selected.type, selected.id] }));
     } else if (activeTab === 'devices') {
-      refreshes.push(queryClient.invalidateQueries({ queryKey: ['scope-devices', selected.type, selected.id] }));
+      refreshes.push(
+        queryClient.invalidateQueries({ queryKey: ['scope-overview', selected.type, selected.id] }),
+        queryClient.invalidateQueries({ queryKey: ['scope-devices', selected.type, selected.id] }),
+      );
     } else if (activeTab === 'configurations') {
       refreshes.push(queryClient.invalidateQueries({ queryKey: ['scope-configurations'] }));
     } else if (activeTab === 'details') {

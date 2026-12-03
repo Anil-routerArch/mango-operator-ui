@@ -3,9 +3,11 @@ import { Box, Button, Flex, Input, SimpleGrid, Spinner, Text, VStack, chakra } f
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
-import { useScopedDevices, useScopeOverview, useDeviceEventsStream, type PropertyScopeType } from '@/api';
+import { isAuthorizationError, isNotFoundError, useScopedDevices, useScopeOverview, useDeviceEventsStream, type PropertyScopeType } from '@/api';
 import { AvailabilityDot } from './ScopeStatus';
 import { PropertyMetricCard } from './PropertyMetricCard';
+
+const SCOPED_DEVICE_RECONCILIATION_INTERVAL = 15_000;
 
 export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; venueOptions?: Array<{ id: string; name: string }> }> = ({ type, id, venueOptions = [] }) => {
   const navigate = useNavigate();
@@ -32,7 +34,7 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
     setPageIndex(0);
   }, [availability, attention]);
 
-  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } = useScopedDevices(type, id, {
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error: tableError, refetch } = useScopedDevices(type, id, {
     pageIndex,
     pageSize,
     search,
@@ -43,21 +45,49 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
   });
   // Keep whole-scope counters on an independently polled cache key. Routine
   // WebSocket patches update visible rows without resetting this timer.
-  const { data: scopeOverview } = useScopeOverview(type, id);
-  const scopeSummary = scopeOverview?.summary ?? data?.summary;
-  const scopeDataQuality = scopeOverview?.dataQuality ?? data?.dataQuality;
+  const {
+    data: scopeOverview,
+    isError: isOverviewError,
+    error: overviewError,
+    refetch: refetchScopeOverview,
+  } = useScopeOverview(type, id);
+  const overviewAuthorizationError = isOverviewError && isAuthorizationError(overviewError);
+  const overviewNotFoundError = isOverviewError && isNotFoundError(overviewError);
+  const tableAuthorizationError = isError && isAuthorizationError(tableError);
+  const tableNotFoundError = isError && isNotFoundError(tableError);
+  const overviewUnavailable = overviewAuthorizationError || overviewNotFoundError;
+  const tableUnavailable = tableAuthorizationError || tableNotFoundError;
+  const retainedOverview = overviewUnavailable ? undefined : scopeOverview;
+  const retainedTableData = tableUnavailable ? undefined : data;
+  const scopeSummary = retainedOverview?.summary ?? (!overviewUnavailable ? retainedTableData?.summary : undefined);
+  const summaryDataQuality = retainedOverview?.dataQuality ?? (!overviewUnavailable ? retainedTableData?.dataQuality : undefined);
+  const tableDataQuality = retainedTableData?.dataQuality;
+  const summaryRefreshFailed = isOverviewError && !overviewUnavailable;
+  const tableRefreshFailed = isError && !tableUnavailable && Boolean(retainedTableData);
+  const refreshDevices = () => Promise.all([refetch(), refetchScopeOverview()]);
+
+  // QueryObserver restarts its refetch interval when WebSocket patches write to
+  // this query. Keep authoritative inventory reconciliation on an independent
+  // timer so sustained visible-Device telemetry cannot postpone it forever.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void refetch({ cancelRefetch: false });
+    }, SCOPED_DEVICE_RECONCILIATION_INTERVAL);
+    return () => window.clearInterval(timer);
+  }, [refetch]);
 
   useEffect(() => {
-    if (isPlaceholderData || !data) return;
-    if (data.totalPages > 0 && pageIndex >= data.totalPages) {
-      setPageIndex(Math.max(0, data.totalPages - 1));
+    if (isPlaceholderData || !retainedTableData) return;
+    if (retainedTableData.totalPages > 0 && pageIndex >= retainedTableData.totalPages) {
+      setPageIndex(Math.max(0, retainedTableData.totalPages - 1));
     }
-  }, [data?.totalPages, isPlaceholderData, pageIndex]);
+  }, [retainedTableData?.totalPages, isPlaceholderData, pageIndex]);
 
-  const currentSerials = React.useMemo(() => (data?.devices || []).map((d) => d.serialNumber), [data?.devices]);
+  const currentSerials = React.useMemo(() => (retainedTableData?.devices || []).map((d) => d.serialNumber), [retainedTableData?.devices]);
   useDeviceEventsStream(currentSerials);
 
-  const authoritativeEmpty = data?.totalCount === 0;
+  const authoritativeEmpty = retainedTableData?.totalCount === 0;
 
   const applyDeviceFilter = (nextAvailability = '', nextAttention: typeof attention = '') => {
     setPageIndex(0);
@@ -73,16 +103,35 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
 
   return (
     <VStack align="stretch" gap={4}>
-      {scopeDataQuality?.state === 'partial' && (
-        <Flex p={3} bg={themeColors.status.pending.bg} border="1px solid" borderColor={themeColors.status.pending.border} borderRadius="6px" gap={2}>
-          <Icon name="alertTriangle" size={17} color={themeColors.status.pending.text} />
-          <Text fontSize="12px">Some live statuses are unavailable. Unknown Devices are not counted as Offline.</Text>
+      {overviewAuthorizationError && (
+        <Flex p={3} bg="#fef2f2" border="1px solid #fecaca" borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color="#dc2626" />
+          <Text fontSize="12px" color="#991b1b">Summary counters are unavailable because access was denied.</Text>
         </Flex>
       )}
-      {scopeDataQuality?.state === 'stale' && (
+      {overviewNotFoundError && (
+        <Flex p={3} bg="#fef2f2" border="1px solid #fecaca" borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color="#dc2626" />
+          <Text fontSize="12px" color="#991b1b">Summary counters are unavailable because this scope no longer exists.</Text>
+        </Flex>
+      )}
+      {summaryRefreshFailed && (
+        <Flex p={3} bg="#fffbeb" border="1px solid #fde68a" borderRadius="6px" gap={2} align="center">
+          <Icon name="alertTriangle" size={17} color="#d97706" />
+          <Text flex="1" fontSize="12px" color="#92400e">Summary refresh failed. {retainedOverview ? 'Showing last known counters.' : 'Showing counters from the Device snapshot when available.'}</Text>
+          <Button size="xs" variant="outline" onClick={() => void refetchScopeOverview()}>Retry summary</Button>
+        </Flex>
+      )}
+      {summaryDataQuality?.state === 'partial' && (
+        <Flex p={3} bg={themeColors.status.pending.bg} border="1px solid" borderColor={themeColors.status.pending.border} borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color={themeColors.status.pending.text} />
+          <Text fontSize="12px">Some summary statuses are unavailable. Unknown Devices are not counted as Offline.</Text>
+        </Flex>
+      )}
+      {summaryDataQuality?.state === 'stale' && (
         <Flex p={3} bg="#fffbeb" border="1px solid" borderColor="#fde68a" borderRadius="6px" gap={2}>
           <Icon name="alertTriangle" size={17} color="#d97706" />
-          <Text fontSize="12px" color="#92400e">Status was measured as of {scopeDataQuality.asOf || 'recently'} and may be stale.</Text>
+          <Text fontSize="12px" color="#92400e">Summary status was measured as of {summaryDataQuality.asOf || 'recently'} and may be stale.</Text>
         </Flex>
       )}
       <Flex justify="space-between" align="flex-end"><Box><Text fontSize="20px" fontWeight="700">Devices</Text><Text fontSize="11px" color={themeColors.text.muted}>Devices assigned anywhere in this scope.</Text></Box></Flex>
@@ -124,15 +173,51 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
           <option value="attention:low-sanity">Low sanity</option>
           <option value="attention:sanity-unavailable">Sanity unavailable</option>
         </chakra.select>
-        <Button h="38px" variant="outline" onClick={() => refetch()} aria-label="Refresh Devices"><Icon name="refresh" size={16} /></Button>
+        <Button h="38px" variant="outline" onClick={() => void refreshDevices()} aria-label="Refresh Devices"><Icon name="refresh" size={16} /></Button>
       </Flex>
+
+      {tableAuthorizationError && (
+        <Flex p={3} bg="#fef2f2" border="1px solid #fecaca" borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color="#dc2626" />
+          <Text fontSize="12px" color="#991b1b">Device records are unavailable because access was denied.</Text>
+        </Flex>
+      )}
+      {tableNotFoundError && (
+        <Flex p={3} bg="#fef2f2" border="1px solid #fecaca" borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color="#dc2626" />
+          <Text fontSize="12px" color="#991b1b">Device records are unavailable because this scope no longer exists.</Text>
+        </Flex>
+      )}
+      {tableRefreshFailed && (
+        <Flex p={3} bg="#fffbeb" border="1px solid #fde68a" borderRadius="6px" gap={2} align="center">
+          <Icon name="alertTriangle" size={17} color="#d97706" />
+          <Text flex="1" fontSize="12px" color="#92400e">Device refresh failed. Showing the last known rows.</Text>
+          <Button size="xs" variant="outline" onClick={() => void refetch()}>Retry Devices</Button>
+        </Flex>
+      )}
+      {tableDataQuality?.state === 'partial' && (
+        <Flex p={3} bg={themeColors.status.pending.bg} border="1px solid" borderColor={themeColors.status.pending.border} borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color={themeColors.status.pending.text} />
+          <Text fontSize="12px">Some Device-row statuses are unavailable. Unknown Devices are not counted as Offline.</Text>
+        </Flex>
+      )}
+      {tableDataQuality?.state === 'stale' && (
+        <Flex p={3} bg="#fffbeb" border="1px solid #fde68a" borderRadius="6px" gap={2}>
+          <Icon name="alertTriangle" size={17} color="#d97706" />
+          <Text fontSize="12px" color="#92400e">Device rows were measured as of {tableDataQuality.asOf || 'recently'} and may be stale.</Text>
+        </Flex>
+      )}
 
       <Box border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px" overflow="hidden" bg="#fff">
         {isLoading ? (
           <Flex minH="260px" align="center" justify="center"><Spinner /></Flex>
-        ) : isError ? (
+        ) : tableAuthorizationError ? (
+          <VStack py={14}><Icon name="alertTriangle" size={28} color="#dc2626" /><Text fontWeight="700">Access to scoped Devices was denied</Text></VStack>
+        ) : tableNotFoundError ? (
+          <VStack py={14}><Icon name="alertTriangle" size={28} color="#dc2626" /><Text fontWeight="700">This scope no longer exists</Text></VStack>
+        ) : isError && !retainedTableData ? (
           <VStack py={14}><Text fontWeight="700">Could not load scoped Devices</Text><Button size="sm" onClick={() => refetch()}>Retry</Button></VStack>
-        ) : !data || data.devices.length === 0 ? (
+        ) : !retainedTableData || retainedTableData.devices.length === 0 ? (
           <VStack py={14} gap={2}><Icon name="device" size={28} color={themeColors.text.muted} /><Text fontWeight="700">{authoritativeEmpty ? 'No Devices found' : 'No Device records loaded'}</Text><Text fontSize="12px" color={themeColors.text.muted}>{authoritativeEmpty ? 'Try changing the selected filters.' : 'Inventory is incomplete or unavailable, so this is not an authoritative empty result.'}</Text>{!authoritativeEmpty && <Button size="sm" variant="outline" onClick={() => refetch()}>Retry inventory</Button>}</VStack>
         ) : (
           <Box overflowX="auto">
@@ -145,7 +230,7 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
                 </Box>
               </Box>
               <Box as="tbody" opacity={isFetching ? 0.65 : 1}>
-                {data.devices.map((device) => (
+                {retainedTableData.devices.map((device) => (
                   <Box
                     as="tr"
                     key={device.serialNumber}
@@ -178,9 +263,9 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
             </Box>
           </Box>
         )}
-        {data && (
+        {retainedTableData && (
           <Flex px={4} py={3} borderTop="1px solid" borderColor={themeColors.panel.divider} justify="space-between" align="center">
-            <Text fontSize="11px" color={themeColors.text.muted}>{data.totalCount.toLocaleString()} matching Device(s)</Text>
+            <Text fontSize="11px" color={themeColors.text.muted}>{retainedTableData.totalCount.toLocaleString()} matching Device(s)</Text>
             <Flex align="center" gap={2}>
               <Button
                 size="xs"
@@ -190,11 +275,11 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
               >
                 Previous
               </Button>
-              <Text fontSize="11px">Page {pageIndex + 1} of {data.totalPages}</Text>
+              <Text fontSize="11px">Page {pageIndex + 1} of {retainedTableData.totalPages}</Text>
               <Button
                 size="xs"
                 variant="outline"
-                disabled={isPlaceholderData || pageIndex + 1 >= data.totalPages}
+                disabled={isPlaceholderData || pageIndex + 1 >= retainedTableData.totalPages}
                 onClick={() => setPageIndex((p) => p + 1)}
               >
                 Next

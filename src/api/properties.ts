@@ -430,11 +430,8 @@ export const useScopedDevices = (
     enabled: Boolean(type && id),
     placeholderData: (previous) => previous,
     staleTime: 30_000,
-    // Summary counters cover the entire scope, while the WebSocket subscribes
-    // only to Devices visible in the current filtered page. Reconcile the
-    // aggregate snapshot independently so off-page events cannot stale it.
-    refetchInterval: (query) => propertyPollingInterval(query, 15_000),
-    refetchIntervalInBackground: false,
+    // ScopeDevicesTab owns an independent visibility-aware reconciliation
+    // timer because WebSocket cache writes can postpone QueryObserver polling.
   });
 
 export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>

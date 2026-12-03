@@ -25,6 +25,10 @@ export const isAuthorizationError = (error: unknown): boolean => {
   return status === 401 || status === 403;
 };
 
+/** Returns true when the requested API resource no longer exists. */
+export const isNotFoundError = (error: unknown): boolean =>
+  isAxiosError(error) && error.response?.status === 404;
+
 /**
  * Standardized OpenWiFi & Mango error message extractor.
  * Gracefully parses backend responses from OWGW, OWPROV, and OWSEC.

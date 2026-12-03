@@ -149,12 +149,12 @@ test('Property operational queries use bounded polling and fast stale recovery',
     'Map must refresh normally every 60s and use bounded stale recovery'
   );
   assert.ok(
-    (apiContent.match(/refetchIntervalInBackground: false/g) || []).length >= 5,
+    (apiContent.match(/refetchIntervalInBackground: false/g) || []).length >= 4,
     'Property polling must pause while the browser tab is in the background'
   );
   assert.ok(
-    (apiContent.match(/refetchInterval: \(query\) => propertyPollingInterval\(query, 15_000\)/g) || []).length >= 2,
-    'scope Overview and Devices must poll every 15s and use bounded stale recovery'
+    (apiContent.match(/refetchInterval: \(query\) => propertyPollingInterval\(query, 15_000\)/g) || []).length >= 1,
+    'scope Overview must poll every 15s and use bounded stale recovery'
   );
   assert.ok(
     apiContent.includes('PROPERTY_STALE_RECOVERY_INTERVAL = 2_500') &&
@@ -181,17 +181,18 @@ test('single-page scoped Device filters still reconcile whole-scope counters', (
   );
 
   assert.ok(
-    apiContent.includes('refetchInterval: (query) => propertyPollingInterval(query, 15_000)') &&
-      apiContent.includes('refetchIntervalInBackground: false'),
-    'the active scoped Devices query must poll independently of result count and filters'
+    devicesContent.includes('SCOPED_DEVICE_RECONCILIATION_INTERVAL = 15_000') &&
+      devicesContent.includes('window.setInterval') &&
+      !/export const useScopedDevices[\s\S]*?refetchInterval:/.test(apiContent.match(/export const useScopedDevices[\s\S]*?export const useScopeDetails/)?.[0] || ''),
+    'the active scoped Devices query must use only the independent reconciliation timer'
   );
   assert.ok(
     devicesContent.includes('useDeviceEventsStream(currentSerials)'),
     'live subscriptions must remain bounded to currently visible Device serials'
   );
   assert.ok(
-    devicesContent.includes('const { data: scopeOverview } = useScopeOverview(type, id)') &&
-      devicesContent.includes('const scopeSummary = scopeOverview?.summary ?? data?.summary') &&
+    devicesContent.includes('data: scopeOverview') &&
+      devicesContent.includes('const scopeSummary = retainedOverview?.summary') &&
       devicesContent.includes('scopeSummary.onlineDevices.toLocaleString()'),
     'whole-scope metric cards must use the independently polled Overview cache rather than WebSocket-mutated rows'
   );
