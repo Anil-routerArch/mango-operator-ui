@@ -6,10 +6,10 @@
 
 | Attribute | Value |
 | :--- | :--- |
-| **Document Version** | 1.2.2 |
-| **Modules** | Properties & Venues, Administration (Users & Access), Configuration (Configuration Profiles & Modular Configurations) |
+| **Document Version** | 1.3.0 |
+| **Modules** | Dashboard, Properties & Venues, Administration (Users & Access), Configuration (Configuration Profiles & Modular Configurations) |
 | **Target Codebase** | `mango-operator-ui` (React / TypeScript / TanStack Query / Vite) |
-| **Reference and implementation targets** | `ra-wlan-cloud-owprov-ui` for established OWPROV workflows; planned Property UI implementation under `mango-operator-ui/src/pages/Properties` after this specification is approved |
+| **Reference and implementation targets** | `ra-wlan-cloud-owprov-ui` for established OWPROV workflows; planned Property UI implementation under `mango-operator-ui/src/pages/Properties` and planned Dashboard UI implementation under `mango-operator-ui/src/pages/Dashboard` after specification approval |
 | **Downstream Microservices** | `OWSEC` (Port 9002), `OWPROV` (Port 9005 / V1 & V2), `OWGW` (Port 9000) |
 | **Target Audience** | Frontend Engineers, QA Automation Engineers, Backend Integration Engineers |
 | **Status** | Authoritative Normative Specification |
@@ -28,9 +28,10 @@
 > 3. **Configuration Profiles Tab (Configuration):** Section-level reusable configuration building blocks mapping directly to OWPROV `VariableBlock` resources, with specialized form builders, validation rules, and JSON wire serializers across eight (8) foundational profile sections (`radio`, `interface.ssid`, `interface.ipv4`, `interface.ssid.radius`, `interface.vlan`, `interface.tunnel`, `interface.captive`, `interface.ssid.openroaming`).
 > 4. **Configurations Tab (Configuration):** Modular multi-section configuration authoring, deep recursive variable block scanning (`__variableBlock`) for read-time name resolution (`?select=`), lossless configuration editing with root `variables[]` preservation, and lifecycle management.
 > 5. **Properties Module (Operations):** Authorized Property/Venue hierarchy, portfolio and scope workspaces, Property/Venue lifecycle forms, scoped Devices, and scoped Configurations from the Mango Operator UI perspective.
+> 6. **Dashboard Module (Operations):** Authorized cross-Property and scoped operational overview (`DashboardMetrics`, `DeviceConnectivity`, `MonitoringCoverage`, `ClientBands`, `AttentionLocations`, `CertificateExpiry`, and `BusiestLocations`) consuming proposed MDU aggregation and pagination endpoints.
 >
 > **Scope of this Document:**  
-> This specification covers the core modules of Phase 1: **Part 1** details the Users Tab and its associated workflows; **Part 2** details the Policies Tab; **Part 3** details Configuration Profiles; **Part 4** details Modular Configurations; and **Part 5** defines the Mango Operator UI behavior for the Properties module. Part 5 specifies UI-facing data dependencies, component behavior, validation, query state, presentation, navigation, and error handling. Backend authorization, aggregation, persistence, caching, pagination implementation, and service ownership remain contracts of their responsible services and are intentionally outside Part 5.
+> This specification covers the core modules of Phase 1: **Part 1** details the Users Tab and its associated workflows; **Part 2** details the Policies Tab; **Part 3** details Configuration Profiles; **Part 4** details Modular Configurations; **Part 5** defines the Mango Operator UI behavior for the Properties module; and **Part 6** defines the planned Mango Operator UI behavior and proposed MDU API dependencies for the Dashboard module. Backend authorization, aggregation, persistence, caching, pagination implementation, and service ownership remain contracts of their responsible services and are intentionally implemented in their respective service PRs.
 
 ---
 
@@ -2746,3 +2747,42 @@ Implementation is complete only after the UI behavior in Sections 36–45 is del
 8. URL navigation, authenticated cache clearing, accessibility, and responsive behavior pass frontend tests.
 9. The hierarchy UI model contains no Device serial-number collection.
 10. Backend implementation details remain outside this UI specification.
+
+---
+
+# Part 6: Dashboard Module Specification
+
+> [!IMPORTANT]
+> **Planned Capability & Backend Dependency Notice:**
+> The Dashboard UI components and API contracts specified in Part 6 (and in full detail in companion documents `Dashboard_Requirement.md` and `Dashboard_Specification.md`) represent **planned Phase 1 deliverables** pending specification acceptance. The required MDU aggregation and pagination endpoints listed below are **Proposed** and will be introduced in a subsequent `mango-mdu-service` backend PR before the corresponding UI implementation PR is merged.
+
+## 48. Dashboard UI Components & Behavioral Contract
+
+The planned Dashboard (`src/pages/Dashboard/DashboardPage.tsx`) consumes the **Existing** structural tree (`GET /api/v1/properties/tree`) for scope selection and three **Proposed** MDU endpoints for operational aggregation and incremental pagination:
+
+1. **Scope Selector & Polling (`DashboardPage`):**
+   - Renders `All authorized locations` (`scopeType=all`, strictly bounded to caller-authorized scopes) plus authorized Properties and nested Venues.
+   - Polls `GET /api/v1/dashboard/summary` every 15 seconds while the browser tab is active (`refetchIntervalInBackground: false`) using `propertyPollingInterval` stale-recovery backoff, and exposes manual refresh.
+   - Stops summary requests and clears extra paginated rows if a selected scope disappears from a successful structural tree refresh, or on any `401`/`403`/`404` authorization denial.
+2. **Headline KPI Strip (`DashboardMetrics`):** Five cards (`Total Devices`, `Online`, `Offline`, `Unknown`, `Affected Locations`) where `Total Devices` resets the attention issue filter to `all`, and `Offline` / `Unknown` toggle their corresponding attention issue filters without modifying global KPI totals.
+3. **Device Connectivity (`DeviceConnectivity`):** Proportional bar and mutually exclusive `Online`, `Offline`, and `Unknown` rows (`Total = Online + Offline + Unknown`) with quick navigation buttons that set the `/devices` status filter to `online` or `offline`.
+4. **Monitoring Coverage (`MonitoringCoverage`):** Displays `Status measured` (`statusMeasuredFor / totalDevices`), `Sanity measured` (online Devices with valid 0–100 sanity), `Sanity unavailable`, and snapshot freshness timestamp without classifying unavailable sanity as degraded or offline.
+5. **Connected Wi-Fi Clients (`ClientBands`):** Displays `Total Clients`, `2.4 GHz`, `5 GHz`, `6 GHz` proportional bar and counts, and contributing online Devices count. Excludes offline Devices and omits fabricated client-coverage percentages.
+6. **Locations Requiring Attention (`AttentionLocations`):** Provides 300 ms debounced search, `All issues` / `Offline` / `Unknown connectivity` filtering, server-side pagination (`pageIndex`, `pageSize`), authorized `visiblePath` breadcrumbs (omitting unauthorized parents), and **Investigate** navigation to `/properties/:scopeType/:scopeId/devices?availability=<primaryReason>`.
+7. **Device Certificate Expiry (`CertificateExpiry`):** Displays `Known`, `Expired`, and `Unavailable` counters, bounded initial lists (up to 5 most recently expired + 10 soonest upcoming expirations from OWGW X.509 `NotAfter` timestamps), **Open Device** navigation (`/devices?serial=<serialNumber>`), and incremental **Load more expired** / **Load more upcoming** pagination via `GET /api/v1/dashboard/certificates`—with no invented 30/90-day warning thresholds.
+8. **Busiest Locations by Connected Clients (`BusiestLocations`):** Displays direct authorized Properties and Venues with live connected clients (`totalClients > 0` on online Devices) ranked descending by `totalClients`, showing `Online APs`, `Total Clients`, `2.4G / 5G / 6G` distribution bars/counts, **Open Location** navigation (`/properties/:scopeType/:scopeId/devices`), bounded top-10 summary preview, and incremental **Load more locations** pagination via `GET /api/v1/dashboard/busiest-locations`.
+
+## 49. Proposed MDU Backend APIs (Pending Backend PR)
+
+| Endpoint | Status | Role in Dashboard UI |
+|---|---|---|
+| `GET /api/v1/properties/tree` | **Existing** | Populates authorized structural scope options without Device serial arrays |
+| `GET /api/v1/dashboard/summary` | **Proposed** | Returns `scope`, `summary`, `clients`, `busiestLocations` (top 10 + `totalCount`), `certificates` (5 expired + 10 upcoming + counts), `attention` (paginated), `dataQuality`, and optional future `firmware`/`models` distributions |
+| `GET /api/v1/dashboard/certificates` | **Proposed** | Paginates authorized `expired` or `upcoming` certificate expirations (`offset`, `limit`, `totalCount`, `nextOffset`) |
+| `GET /api/v1/dashboard/busiest-locations` | **Proposed** | Paginates authorized locations with connected clients (`offset`, `limit`, `totalCount`, `nextOffset`) |
+
+Full query parameter rules, JSON schemas, TypeScript interfaces, authorization-intersection invariants, error/partial/stale UI states, deferred items (historical trends, activity feed, resource-pressure thresholds, WebSocket invalidation), and frontend test requirements are specified in `docs/Dashboard_Specification.md` and `docs/Dashboard_Requirement.md`.
+
+## 50. Dashboard UI Delivery Status & Definition of Done
+
+The Dashboard module in Part 6 is a planned Phase 1 capability to be implemented after specification approval, coordinated with the `mango-mdu-service` backend PR introducing the three proposed `/api/v1/dashboard/*` endpoints. Completion requires delivering all UI components and states in Section 48 (`Dashboard_Specification.md` Sections 3–6) and passing all Dashboard contract tests, TypeScript checks, production Vite build, and targeted ESLint checks.

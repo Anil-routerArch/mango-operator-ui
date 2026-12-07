@@ -400,6 +400,18 @@ The total **Devices Needing Attention** count for a Property or Venue represents
 #### Policy and Calibration Note
 These baseline indicators, trigger conditions, rollup formulas, and numerical thresholds provide the initial operational definition for Phase 1 interface development. Because real-world deployments and operational profiles vary, specific trigger conditions, thresholds, and categorical classifications may be adjusted, refined, or driven by platform policy in subsequent iterations prior to final implementation freeze.
 
+## 7.4 Phase 1 Dashboard Module Revision (Factual Operational Scope)
+
+Detailed requirements for the planned Phase 1 **Dashboard** implementation are specified in `Dashboard_Requirement.md` (with backend API proposals in `Dashboard_Specification.md`) and consolidated here using the `DSH-*` namespace so legacy `DASH-*` identifiers remain traceable:
+
+1. **Authorized Scope & Polling (`DSH-010`–`DSH-013`):** The Dashboard scope selector is sourced exclusively from the caller's authorized structural hierarchy (`All authorized locations`, Properties, and nested Venues), polls every 15 seconds while the tab is active, and stops querying if a selected scope is removed from the authorized tree.
+2. **Factual KPIs, Connectivity & Sanity Coverage (`DSH-005`, `DSH-014`–`DSH-016`):** Displays `Total Devices`, `Online`, `Offline`, `Unknown`, and `Affected Locations` using strictly mutually exclusive connectivity (`Online + Offline + Unknown = Total`) and factual sanity coverage (`Sanity measured` vs. `Sanity unavailable`) without inventing "Degraded" connectivity, resource-pressure thresholds, or synthetic health scores.
+3. **Connected Wi-Fi Clients by Band (`DSH-017`–`DSH-019`):** Aggregates live `2.4 GHz`, `5 GHz`, and `6 GHz` client associations across online Devices with known status (excluding offline Devices and omitting fabricated client-telemetry coverage percentages).
+4. **Locations Requiring Attention (`DSH-020`–`DSH-023`):** Provides debounced search, `All issues` / `Offline` / `Unknown` filtering (isolated from global KPIs), server-side pagination, authorized parent paths (`visiblePath`), and **Investigate** navigation into scoped Devices.
+5. **Device Certificate Expiry (`DSH-024`–`DSH-028`):** Displays factual OWGW X.509 `NotAfter` counts (`Known`, `Expired`, `Unavailable`), a bounded summary preview (5 most recently expired + 10 soonest upcoming), incremental **Load more** pagination via a proposed MDU certificates endpoint, and **Open Device** navigation without applying invented 30/90-day warning thresholds.
+6. **Busiest Locations by Connected Clients (`DSH-029`–`DSH-032`):** Ranks direct authorized Properties and Venues with live online client associations descending by total clients, displays online AP ratios and per-band distribution bars, provides **Open Location** navigation, and supports incremental **Load more** pagination via a proposed MDU busiest-locations endpoint.
+7. **Deferred Capabilities & Authorization Fail-Closed Rules (`DSH-033`–`DSH-036`):** Historical availability/health trends, event feeds, unstable-Device rankings, firmware/model distribution UI cards, and WebSocket push invalidation remain deferred until corresponding backend support is introduced. Authorization denials (`401`/`403`/`404`) must immediately clear cached and paginated Dashboard data.
+
 
 ------------------------------------------------------------------------
 
