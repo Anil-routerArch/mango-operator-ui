@@ -2754,35 +2754,325 @@ Implementation is complete only after the UI behavior in Sections 36–45 is del
 
 > [!IMPORTANT]
 > **Planned Capability & Backend Dependency Notice:**
-> The Dashboard UI components and API contracts specified in Part 6 (and in full detail in companion documents `Dashboard_Requirement.md` and `Dashboard_Specification.md`) represent **planned Phase 1 deliverables** pending specification acceptance. The required MDU aggregation and pagination endpoints listed below are **Proposed** and will be introduced in a subsequent `mango-mdu-service` backend PR before the corresponding UI implementation PR is merged.
+> The Dashboard UI components and API contracts specified in Part 6 represent **planned Phase 1 deliverables** pending specification acceptance. The required MDU aggregation and pagination endpoints listed in Section 50 are **Proposed** and will be introduced in a subsequent `mango-mdu-service` backend PR before the corresponding UI implementation PR is merged.
 
-## 48. Dashboard UI Components & Behavioral Contract
+## 48. Architecture and Source-of-Truth Boundaries
 
-The planned Dashboard (`src/pages/Dashboard/DashboardPage.tsx`) consumes the **Existing** structural tree (`GET /api/v1/properties/tree`) for scope selection and three **Proposed** MDU endpoints for operational aggregation and incremental pagination:
+```text
+                         +-------------------------------+
+                         | mango-operator-ui             |
+                         | DashboardPage & subcomponents |
+                         +---------------+---------------+
+                                         |
+          +------------------------------+------------------------------+
+          |                                                             |
+          | Existing structural tree                                    | Proposed Dashboard summary & pagination
+          | GET /api/v1/properties/tree                                 | GET /api/v1/dashboard/summary
+          |                                                             | GET /api/v1/dashboard/certificates
+          v                                                             | GET /api/v1/dashboard/busiest-locations
++-----------------------------------------------------------------------+
+| mango-mdu-service                                                     |
+| • Strict fresh OWPROV authorization projection (no stale bypass)      |
+| • Authorized serial intersection & direct-assignment scope indexing   |
+| • Shared OWGW + Kafka status cache (60s fresh / 120s max stale)       |
+| • Server-side aggregation, deterministic sorting, offset pagination   |
++-------------------+-----------------------------------+---------------+
+                    |                                   |
+                    v                                   v
+      +---------------------------+       +---------------------------+
+      | OWPROV                    |       | OWGW & Kafka Topics       |
+      | • Entity/Venue hierarchy  |       | • deviceWithStatus=true   |
+      | • Authorized InventoryTag |       | • connection/state/health |
+      +---------------------------+       +---------------------------+
+```
 
-1. **Scope Selector & Polling (`DashboardPage`):**
-   - Renders `All authorized locations` (`scopeType=all`, strictly bounded to caller-authorized scopes) plus authorized Properties and nested Venues.
-   - Polls `GET /api/v1/dashboard/summary` every 15 seconds while the browser tab is active (`refetchIntervalInBackground: false`) using `propertyPollingInterval` stale-recovery backoff, and exposes manual refresh.
-   - Stops summary requests and clears extra paginated rows if a selected scope disappears from a successful structural tree refresh, or on any `401`/`403`/`404` authorization denial.
-2. **Headline KPI Strip (`DashboardMetrics`):** Five cards (`Total Devices`, `Online`, `Offline`, `Unknown`, `Affected Locations`) where `Total Devices` resets the attention issue filter to `all`, and `Offline` / `Unknown` toggle their corresponding attention issue filters without modifying global KPI totals.
-3. **Device Connectivity (`DeviceConnectivity`):** Proportional bar and mutually exclusive `Online`, `Offline`, and `Unknown` rows (`Total = Online + Offline + Unknown`) with quick navigation buttons that set the `/devices` status filter to `online` or `offline`.
-4. **Monitoring Coverage (`MonitoringCoverage`):** Displays `Status measured` (`statusMeasuredFor / totalDevices`), `Sanity measured` (online Devices with valid 0–100 sanity), `Sanity unavailable`, and snapshot freshness timestamp without classifying unavailable sanity as degraded or offline.
-5. **Connected Wi-Fi Clients (`ClientBands`):** Displays `Total Clients`, `2.4 GHz`, `5 GHz`, `6 GHz` proportional bar and counts, and contributing online Devices count. Excludes offline Devices and omits fabricated client-coverage percentages.
-6. **Locations Requiring Attention (`AttentionLocations`):** Provides 300 ms debounced search, `All issues` / `Offline` / `Unknown connectivity` filtering, server-side pagination (`pageIndex`, `pageSize`), authorized `visiblePath` breadcrumbs (omitting unauthorized parents), and **Investigate** navigation to `/properties/:scopeType/:scopeId/devices?availability=<primaryReason>`.
-7. **Device Certificate Expiry (`CertificateExpiry`):** Displays `Known`, `Expired`, and `Unavailable` counters, bounded initial lists (up to 5 most recently expired + 10 soonest upcoming expirations from OWGW X.509 `NotAfter` timestamps), **Open Device** navigation (`/devices?serial=<serialNumber>`), and incremental **Load more expired** / **Load more upcoming** pagination via `GET /api/v1/dashboard/certificates`—with no invented 30/90-day warning thresholds.
-8. **Busiest Locations by Connected Clients (`BusiestLocations`):** Displays direct authorized Properties and Venues with live connected clients (`totalClients > 0` on online Devices) ranked descending by `totalClients`, showing `Online APs`, `Total Clients`, `2.4G / 5G / 6G` distribution bars/counts, **Open Location** navigation (`/properties/:scopeType/:scopeId/devices`), bounded top-10 summary preview, and incremental **Load more locations** pagination via `GET /api/v1/dashboard/busiest-locations`.
+1. **No Client-Side Fleet Fan-Out:** The Dashboard UI MUST NOT call `usePropertyPortfolio`, `usePropertyMap`, `useDeviceEventsStream`, wildcard WebSocket subscriptions, or recursive OWPROV/OWGW queries to assemble Dashboard totals.
+2. **Existing Structural Tree Reuse:** The Dashboard scope selector MUST consume the **Existing** `GET /api/v1/properties/tree` contract (`usePropertyTree`) so scope options load independently and contain zero Device serial arrays.
+3. **No Unscoped OWGW Dashboard Endpoint:** MDU and the UI MUST NOT consume OWGW's `GET /api/v1/deviceDashboard`, because that endpoint aggregates the entire OWGW database globally without OWPROV scope authorization.
+4. **Polling Strategy for Phase 1:** The Dashboard summary MUST use foreground polling (`15_000 ms` via `propertyPollingInterval`, disabled in background tabs) rather than a fleet-wide raw telemetry WebSocket. Coalesced server-side invalidation notifications over WebSocket remain a **Deferred** optimization.
+5. **No Invented Classifications:** The UI and MDU MUST NOT invent health labels ("Healthy", "Degraded", "Critical"), resource-pressure thresholds (CPU/memory/temperature), or certificate warning windows (e.g., 30/90 days).
 
-## 49. Proposed MDU Backend APIs (Pending Backend PR)
+## 49. Required Dashboard UI Components & Behavioral Contract
 
-| Endpoint | Status | Role in Dashboard UI |
-|---|---|---|
-| `GET /api/v1/properties/tree` | **Existing** | Populates authorized structural scope options without Device serial arrays |
-| `GET /api/v1/dashboard/summary` | **Proposed** | Returns `scope`, `summary`, `clients`, `busiestLocations` (top 10 + `totalCount`), `certificates` (5 expired + 10 upcoming + counts), `attention` (paginated), `dataQuality`, and optional future `firmware`/`models` distributions |
-| `GET /api/v1/dashboard/certificates` | **Proposed** | Paginates authorized `expired` or `upcoming` certificate expirations (`offset`, `limit`, `totalCount`, `nextOffset`) |
-| `GET /api/v1/dashboard/busiest-locations` | **Proposed** | Paginates authorized locations with connected clients (`offset`, `limit`, `totalCount`, `nextOffset`) |
+The planned Dashboard (`src/pages/Dashboard/DashboardPage.tsx`) MUST compose the following components:
 
-Full query parameter rules, JSON schemas, TypeScript interfaces, authorization-intersection invariants, error/partial/stale UI states, deferred items (historical trends, activity feed, resource-pressure thresholds, WebSocket invalidation), and frontend test requirements are specified in `docs/Dashboard_Specification.md` and `docs/Dashboard_Requirement.md`.
+| Component | Purpose | Data Source | Interactive Actions |
+|---|---|---|---|
+| `DashboardPage` (container) | Scope selector, debounced attention search/filter, polling, error/denial boundaries, pagination state & navigation | `usePropertyTree`, `useDashboardSummary`, `fetchDashboardCertificates`, `fetchDashboardBusiestLocations` | Scope change, manual refresh, pagination state management, route navigation |
+| `DashboardMetrics` | 5-card KPI strip (`Total Devices`, `Online`, `Offline`, `Unknown`, `Affected Locations`) | `summary` | Click `Total Devices` (`issue=all`), `Offline` (`issue=offline`), `Unknown` (`issue=unknown`) |
+| `DeviceConnectivity` | Stacked bar & rows for `Online`, `Offline`, `Unknown` | `summary` | Pre-set `DevicesUiStore` status filter (`online` / `offline`) and navigate to `/devices` |
+| `MonitoringCoverage` | `Status measured`, `Sanity measured`, `Sanity unavailable`, snapshot freshness timestamp | `summary`, `dataQuality.asOf` / `generatedAt` | Read-only observational coverage |
+| `ClientBands` | Total connected clients, proportional bar, and `2.4 GHz` / `5 GHz` / `6 GHz` breakdown + contributing online Devices | `clients` | Read-only live band breakdown |
+| Attention filter bar + `AttentionLocations` | Debounced search (300 ms), issue selector (`all` / `offline` / `unknown`), server-paginated table of affected locations | `attention` | Page left/right (`pageIndex`), **Investigate** -> `/properties/:scopeType/:scopeId/devices?availability=<primaryReason>` |
+| `CertificateExpiry` | `Known` / `Expired` / `Unavailable` counters, bounded expired (5) + upcoming (10) rows, incremental **Load more** | `certificates` + `dashboard/certificates` | **Open Device** -> `/devices?serial=<serialNumber>`, **Load more expired**, **Load more upcoming** |
+| `BusiestLocations` | Ranked direct authorized locations with `totalClients > 0`, `Online APs`, `Total Clients`, `2.4G / 5G / 6G` bar & counts, incremental **Load more** | `busiestLocations` + `dashboard/busiest-locations` | **Open Location** -> `/properties/:scopeType/:scopeId/devices`, **Load more locations** |
 
-## 50. Dashboard UI Delivery Status & Definition of Done
+### 49.1 Component Rules and Presentation Constraints
 
-The Dashboard module in Part 6 is a planned Phase 1 capability to be implemented after specification approval, coordinated with the `mango-mdu-service` backend PR introducing the three proposed `/api/v1/dashboard/*` endpoints. Completion requires delivering all UI components and states in Section 48 (`Dashboard_Specification.md` Sections 3–6) and passing all Dashboard contract tests, TypeScript checks, production Vite build, and targeted ESLint checks.
+1. **Navigation Ownership:** Subcomponents (`AttentionLocations`, `CertificateExpiry`, `BusiestLocations`, `DeviceConnectivity`) MUST remain presentation-focused and delegate routing (`navigate(...)`) back to `DashboardPage` via callbacks.
+2. **Scope Selector & Revocation Detection:**
+   - Scope values MUST encode `${type}:${id}` (or `'all'` for `"All authorized locations"`).
+   - `selectedStillAuthorized` MUST be evaluated as true while `treeLoading` or `treeError` is true so an independent structural tree failure does not block an authorized summary query, and MUST become false only when a successful tree response omits the previously selected scope.
+   - When `selectedStillAuthorized` becomes false, the UI MUST stop fetching `dashboard/summary`, clear extra paginated rows, and show an inline warning banner asking the operator to select another authorized location.
+3. **Attention Filtering Isolation:** Changing `search` or `issue` MUST affect only `attention` pagination (`pageIndex` resets to `0`) and MUST NOT alter `summary`, `clients`, `certificates`, or `busiestLocations`.
+4. **Incremental "Load More" Pagination (`CertificateExpiry` and `BusiestLocations`):**
+   - Summary responses supply the initial bounded lists (up to 5 expired certificates, up to 10 upcoming certificates, and up to 10 busiest locations) plus authoritative scope totals (`expiredDevices`, `knownExpiryDevices - expiredDevices`, `busiestLocations.totalCount`).
+   - Clicking **Load more expired**, **Load more upcoming**, or **Load more locations** MUST fetch the next slice starting at `offset = currentMergedItems.length` with `limit = 20`.
+   - Merged items MUST be deduplicated by unique key (`serialNumber` for certificates; `${scopeType}:${scopeId}` for busiest locations).
+   - Pagination state MUST track the active `${principalKey}:${scopeKey}` and a monotonic request epoch reference so out-of-order responses from prior scopes or refreshes are discarded.
+   - Extra loaded items MUST reset on scope change, principal change, manual refresh, or authorization denial.
+   - If a **Load more** request returns `nextOffset === undefined`, that bucket MUST be marked exhausted so the button does not re-trigger empty fetches.
+   - If a **Load more** request returns `401`, `403`, or `404`, the UI MUST clear extra paginated rows and trigger an immediate summary refetch so fail-closed access denial hides protected data.
+5. **Certificate Expiry Labeling:** Rows MUST display factual relative days (`Expired N day(s) ago` or `Expires in N day(s)`) and exact localized timestamp (`new Date(expiresAt).toLocaleString()`), without 30-day or 90-day threshold warnings.
+6. **Table Semantics:** All table components MUST use proper semantic table elements (`table`, `thead`, `tbody`, `tr`, `th`, `td`) with responsive horizontal scroll (`overflowX="auto"`).
+
+## 50. Proposed MDU Backend APIs (To Be Introduced in Backend PR)
+
+| Endpoint | Service | Status | Purpose |
+|---|---|---|---|
+| `GET /api/v1/properties/tree` | `mango-mdu-service` | **Existing** | Load authorized structural Property/Venue options without Device serials |
+| `GET /api/v1/dashboard/summary` | `mango-mdu-service` | **Proposed** | Authorized Dashboard KPIs, connectivity, coverage, clients, bounded certificates, bounded busiest locations, and paginated attention locations |
+| `GET /api/v1/dashboard/certificates` | `mango-mdu-service` | **Proposed** | Offset-paginated authorized Device certificate expirations (`expired` or `upcoming`) |
+| `GET /api/v1/dashboard/busiest-locations` | `mango-mdu-service` | **Proposed** | Offset-paginated authorized locations ranked by live connected Wi-Fi clients |
+
+### 50.1 Proposed Endpoint: `GET /api/v1/dashboard/summary`
+
+- **Query parameters:** `scopeType` (`all` | `property` | `venue`, default `all`), `scopeId` (required for `property`/`venue`, forbidden with `400` for `all`), `issue` (`all` | `offline` | `unknown`, default `all`), `search` (max 128 runes), `pageIndex` (`0..1000000`, default `0`), `pageSize` (`1..50`, default `10`).
+- **Response schema (`200 OK`):**
+
+```json
+{
+  "scope": { "type": "all", "id": "optional-scope-id", "name": "All authorized locations" },
+  "summary": {
+    "totalDevices": 120,
+    "onlineDevices": 112,
+    "offlineDevices": 6,
+    "unknownDevices": 2,
+    "statusMeasuredFor": 118,
+    "sanityMeasuredDevices": 109,
+    "sanityUnavailableDevices": 3,
+    "affectedLocations": 3,
+    "onlinePercent": 93.3,
+    "statusCoveragePercent": 98.3
+  },
+  "clients": {
+    "totalClients": 412,
+    "clients2G": 98,
+    "clients5G": 264,
+    "clients6G": 50,
+    "devicesWithData": 112
+  },
+  "busiestLocations": {
+    "totalCount": 14,
+    "items": [
+      {
+        "scopeType": "venue",
+        "scopeId": "venue-1",
+        "name": "Lobby & Lounge",
+        "visiblePath": ["Sunrise Apartments", "Lobby & Lounge"],
+        "totalDevices": 8,
+        "onlineDevices": 8,
+        "devicesWithData": 8,
+        "totalClients": 94,
+        "clients2G": 22,
+        "clients5G": 60,
+        "clients6G": 12
+      }
+    ]
+  },
+  "firmware": {
+    "items": [{ "name": "v3.2.0", "count": 110 }],
+    "otherCount": 2,
+    "unknownCount": 8,
+    "distinctCount": 3
+  },
+  "models": {
+    "items": [{ "name": "EA8300", "count": 90 }],
+    "otherCount": 0,
+    "unknownCount": 30,
+    "distinctCount": 1
+  },
+  "certificates": {
+    "knownExpiryDevices": 115,
+    "unknownExpiryDevices": 5,
+    "expiredDevices": 2,
+    "expired": [
+      {
+        "serialNumber": "60cf84f22290",
+        "name": "AP-Lobby-01",
+        "scopeType": "venue",
+        "scopeId": "venue-1",
+        "locationName": "Lobby & Lounge",
+        "expiresAt": "2026-11-30T10:00:00Z"
+      }
+    ],
+    "nextExpirations": [
+      {
+        "serialNumber": "dc62796520cd",
+        "name": "AP-Floor2-04",
+        "scopeType": "venue",
+        "scopeId": "venue-2",
+        "locationName": "Floor 2",
+        "expiresAt": "2029-02-28T12:42:22Z"
+      }
+    ]
+  },
+  "attention": {
+    "items": [
+      {
+        "scopeType": "venue",
+        "scopeId": "venue-3",
+        "name": "Basement Garage",
+        "visiblePath": ["Sunrise Apartments", "Basement Garage"],
+        "totalDevices": 4,
+        "onlineDevices": 2,
+        "offlineDevices": 2,
+        "unknownDevices": 0,
+        "affectedDevices": 2,
+        "primaryReason": "offline"
+      }
+    ],
+    "pageIndex": 0,
+    "pageSize": 10,
+    "totalCount": 3,
+    "totalPages": 1
+  },
+  "dataQuality": {
+    "state": "complete",
+    "partial": false,
+    "inventoryAuthoritative": true,
+    "unknownDeviceCount": 2,
+    "asOf": "2026-12-07T09:15:00Z",
+    "authorizationAsOf": "2026-12-07T09:14:55Z",
+    "generatedAt": "2026-12-07T09:15:01Z",
+    "errors": []
+  }
+}
+```
+
+- **Optional future distribution fields:** `firmware` and `models` MAY be returned in the summary schema for future UI distribution cards without requiring a later backend breaking change.
+- **Deterministic sorting & bounding:**
+  - `attention.items`: Locations with `offlineDevices + unknownDevices > 0`, ordered by `primaryReason` (`offline` before `unknown`), `affectedDevices` desc, affected ratio desc, `scopeType:scopeId` asc.
+  - `certificates.expired`: Max **5** items (`expiresAt <= now`), ordered most recently expired first (`expiresAt` desc, normalized `serialNumber` asc).
+  - `certificates.nextExpirations`: Max **10** items (`expiresAt > now`), ordered soonest expiring first (`expiresAt` asc, normalized `serialNumber` asc).
+  - `busiestLocations.items`: Max **10** items (direct authorized locations with `totalClients > 0` across online Devices), ordered by `totalClients` desc, `devicesWithData` desc, `totalDevices` desc, `scopeType:scopeId` asc.
+
+### 50.2 Proposed Endpoint: `GET /api/v1/dashboard/certificates`
+
+- **Query parameters:** `scopeType` (`all` | `property` | `venue`), `scopeId`, `status` (`expired` | `upcoming`, default `expired`), `offset` (`0..1000000`, default `0`), `limit` (`1..50`, default `20`).
+- **Response schema (`200 OK`):** Returns `scope`, `status`, `items` (`DashboardCertificateItem[]`), `offset`, `limit`, `totalCount`, optional `nextOffset` (omitted when `offset + items.length >= totalCount`), and `dataQuality`.
+
+### 50.3 Proposed Endpoint: `GET /api/v1/dashboard/busiest-locations`
+
+- **Query parameters:** `scopeType` (`all` | `property` | `venue`), `scopeId`, `offset` (`0..1000000`, default `0`), `limit` (`1..50`, default `20`).
+- **Response schema (`200 OK`):** Returns `scope`, `items` (`DashboardBusiestLocationItem[]`), `offset`, `limit`, `totalCount`, optional `nextOffset` (omitted when `offset + items.length >= totalCount`), and `dataQuality`.
+
+### 50.4 Required Backend Authorization, Cache & Error Invariants
+
+When implemented in `mango-mdu-service`, all three proposed endpoints MUST enforce:
+1. **Strict Fresh Authorization Projection:** Expired OWPROV authorization projections MUST block on an authoritative OWPROV refresh and MUST NOT be served via stale-while-revalidate.
+2. **Fail-Closed Denial Invalidation:** Any explicit OWPROV `401` or `403` MUST invalidate the principal's cached projection immediately.
+3. **Unauthorized Scope Rejection Before OWGW Lookup:** Missing or unauthorized `scopeId` values MUST return `404 Not Found` before calling OWGW.
+4. **Authorized Inventory Intersection:** OWGW status records MUST be intersected with the caller's authorized OWPROV serial set so downstream over-responses never leak into totals, locations, or certificate lists.
+5. **Stale OWGW Field Expiry:** Certificate expiry values MUST be omitted after the 120s OWGW stale window expires so stale records report as `Unavailable`.
+6. **Offline Client Exclusion:** Offline Devices MUST NOT contribute cached `associations_2G/5G/6G` counts to `clients` or `busiestLocations`.
+7. **Standard Error Envelopes:** All endpoints MUST return standard MDU `ApiError` responses for `400`, `401`, `403`, `404`, `500`, `502`, and `503`.
+
+## 51. Dashboard Frontend Data Structures & Query Isolation
+
+```ts
+export type DashboardIssue = 'all' | 'offline' | 'unknown';
+export type DashboardScopeType = 'all' | PropertyScopeType;
+export type DashboardCertificateStatus = 'expired' | 'upcoming';
+
+export interface DashboardSummaryMetrics {
+  totalDevices: number;
+  onlineDevices: number;
+  offlineDevices: number;
+  unknownDevices: number;
+  statusMeasuredFor: number;
+  sanityMeasuredDevices: number;
+  sanityUnavailableDevices: number;
+  affectedLocations: number;
+  onlinePercent: number | null;
+  statusCoveragePercent: number | null;
+}
+
+export interface DashboardClients {
+  totalClients: number;
+  clients2G: number;
+  clients5G: number;
+  clients6G: number;
+  devicesWithData: number;
+}
+
+export interface DashboardBusiestLocationItem {
+  scopeType: PropertyScopeType;
+  scopeId: string;
+  name: string;
+  visiblePath: string[];
+  totalDevices: number;
+  onlineDevices: number;
+  devicesWithData: number;
+  totalClients: number;
+  clients2G: number;
+  clients5G: number;
+  clients6G: number;
+}
+
+export interface DashboardBusiestLocations {
+  totalCount: number;
+  items: DashboardBusiestLocationItem[];
+}
+
+export interface DashboardCertificateItem {
+  serialNumber: string;
+  name: string;
+  scopeType: PropertyScopeType;
+  scopeId: string;
+  locationName: string;
+  expiresAt: string;
+}
+
+export interface DashboardCertificates {
+  knownExpiryDevices: number;
+  unknownExpiryDevices: number;
+  expiredDevices: number;
+  expired: DashboardCertificateItem[];
+  nextExpirations: DashboardCertificateItem[];
+}
+
+export interface DashboardAttentionItem {
+  scopeType: PropertyScopeType;
+  scopeId: string;
+  name: string;
+  visiblePath: string[];
+  totalDevices: number;
+  onlineDevices: number;
+  offlineDevices: number;
+  unknownDevices: number;
+  affectedDevices: number;
+  primaryReason: Exclude<DashboardIssue, 'all'>;
+}
+```
+
+- **Query Keys & Polling:** React Query MUST use `['dashboard-summary', principalKey, filters]` with `enabled: enabled && Boolean(principalKey)`, `staleTime: 10_000`, `refetchInterval: (query) => propertyPollingInterval(query, 15_000)`, `refetchIntervalInBackground: false`, and `retry: 1`.
+- **Principal Isolation:** Changing `principalKey` MUST isolate cached queries and reset any loaded certificate/busiest-location pages.
+
+## 52. Dashboard Frontend Test Requirements
+
+Frontend unit and contract tests MUST verify:
+1. Dashboard consumes `dashboard/summary` with principal-scoped query keys and 15-second `propertyPollingInterval`.
+2. Scope options originate from `usePropertyTree()`, removed scopes halt requests without silent fallback, and `401`/`403`/`404` denials hide previously retained Dashboard data.
+3. Dashboard does not invoke `usePropertyMap`, `usePropertyPortfolio`, `useDeviceEventsStream`, or `ALL_DEVICES_WILDCARD`, and does not render unsupported history/trend or resource-pressure views.
+4. Connectivity presents only mutually exclusive `Online`, `Offline`, and `Unknown` states without a fourth "Degraded" connectivity state.
+5. `ClientBands` renders factual `2.4 GHz`, `5 GHz`, and `6 GHz` totals, and `DeviceConnectivity` quick actions set the status filter before navigating to `/devices`.
+6. `CertificateExpiry` displays exact OWGW `expiresAt` values without 30/90-day thresholds, supports **Load more expired** / **Load more upcoming** via `dashboard/certificates`, and delegates `Open Device` navigation to `DashboardPage`.
+7. `BusiestLocations` groups live clients by authorized location, supports **Load more locations** via `dashboard/busiest-locations`, and delegates `Open Location` navigation to `DashboardPage`.
+
+## 53. Dashboard UI Delivery Status & Definition of Done
+
+The Dashboard module in Part 6 is a planned Phase 1 capability to be implemented after specification approval, coordinated with a subsequent `mango-mdu-service` backend PR introducing the three proposed `/api/v1/dashboard/*` endpoints. Delivery is complete only when:
+1. All UI components, pagination flows, and error/partial/stale/denied states in Sections 48–51 are implemented without fabricated thresholds or unsupported history.
+2. Backend endpoints pass service, handler, route, and authorization-intersection tests.
+3. Frontend contract tests in Section 52, TypeScript compilation, production Vite build, and targeted ESLint checks pass.
