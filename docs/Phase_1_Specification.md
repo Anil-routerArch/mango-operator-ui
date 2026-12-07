@@ -2772,7 +2772,7 @@ The planned Dashboard (`src/pages/Dashboard/DashboardPage.tsx`) MUST compose the
 |---|---|---|---|
 | `DashboardPage` (container) | Scope selector, debounced attention search/filter, polling, error/denial boundaries, pagination state & navigation | `usePropertyTree`, `useDashboardSummary`, `fetchDashboardCertificates`, `fetchDashboardBusiestLocations` | Scope change, manual refresh, pagination state management, route navigation |
 | `DashboardMetrics` | 5-card KPI strip (`Total Devices`, `Online`, `Offline`, `Unknown`, `Affected Locations`) | `summary` | Click `Total Devices` (`issue=all`), `Offline` (`issue=offline`), `Unknown` (`issue=unknown`) |
-| `DeviceConnectivity` | Stacked bar & rows for `Online`, `Offline`, `Unknown` | `summary` | Pre-set `DevicesUiStore` status filter (`online` / `offline`) and navigate to `/devices` |
+| `DeviceConnectivity` | Stacked bar & rows for `Online`, `Offline`, `Unknown` | `summary` | Pre-set `DevicesUiStore` status filter (`online` / `offline`) and navigate to global `/devices` (does not carry Dashboard scope) |
 | `MonitoringCoverage` | `Status measured`, `Sanity measured`, `Sanity unavailable`, snapshot freshness timestamp | `summary`, `dataQuality.asOf` / `generatedAt` | Read-only observational coverage |
 | `ClientBands` | Total connected clients, proportional bar, and `2.4 GHz` / `5 GHz` / `6 GHz` breakdown + contributing online Devices | `clients` | Read-only live band breakdown |
 | Attention filter bar + `AttentionLocations` | Debounced search (300 ms), issue selector (`all` / `offline` / `unknown`), server-paginated table of affected locations | `attention` | Page left/right (`pageIndex`), **Investigate** -> `/properties/:scopeType/:scopeId/devices?availability=<primaryReason>` |
@@ -2781,20 +2781,23 @@ The planned Dashboard (`src/pages/Dashboard/DashboardPage.tsx`) MUST compose the
 
 ### 49.1 Component Rules and Presentation Constraints
 
-1. **Navigation Ownership:** Subcomponents (`AttentionLocations`, `CertificateExpiry`, `BusiestLocations`, `DeviceConnectivity`) MUST remain presentation-focused and delegate routing (`navigate(...)`) back to `DashboardPage` via callbacks.
+1. **Navigation Ownership:** Subcomponents (`AttentionLocations`, `CertificateExpiry`, `BusiestLocations`, `DeviceConnectivity`) MUST remain presentation-focused and delegate routing (`navigate(...)`) back to `DashboardPage` via callbacks. The **Online** and **Offline** quick actions in `DeviceConnectivity` are global Devices workspace navigation shortcuts—they pre-apply the corresponding status filter (`DevicesUiStore`) and navigate to `/devices`, intentionally without carrying forward the selected Dashboard scope (scope-specific drill-down uses **Investigate** in `AttentionLocations` or **Open Location** in `BusiestLocations`).
 2. **Scope Selector & Revocation Detection:**
    - Scope values MUST encode `${type}:${id}` (or `'all'` for `"All authorized locations"`).
    - `selectedStillAuthorized` MUST be evaluated as true while `treeLoading` or `treeError` is true so an independent structural tree failure does not block an authorized summary query, and MUST become false only when a successful tree response omits the previously selected scope.
-   - When `selectedStillAuthorized` becomes false, the UI MUST stop fetching `dashboard/summary`, clear extra paginated rows, and show an inline warning banner asking the operator to select another authorized location.
+   - When `selectedStillAuthorized` becomes false, the UI MUST immediately stop fetching `dashboard/summary`, hide all retained Dashboard summary data (`retainedData = undefined`), evict affected cached summary queries from React Query, invalidate any pending pagination requests and clear extra paginated rows, and render the scope-removed unavailable prompt asking the operator to select another authorized location. Retained data MUST NOT remain visible while awaiting revalidation.
 3. **Attention Filtering Isolation:** Changing `search` or `issue` MUST affect only `attention` pagination (`pageIndex` resets to `0`) and MUST NOT alter `summary`, `clients`, `certificates`, or `busiestLocations`.
 4. **Incremental "Load More" Pagination (`CertificateExpiry` and `BusiestLocations`):**
    - Summary responses supply the initial bounded lists (up to 5 expired certificates, up to 10 upcoming certificates, and up to 10 busiest locations) plus authoritative scope totals (`expiredDevices`, `knownExpiryDevices - expiredDevices`, `busiestLocations.totalCount`).
-   - Clicking **Load more expired**, **Load more upcoming**, or **Load more locations** MUST fetch the next slice starting at `offset = currentMergedItems.length` with `limit = 20`.
+   - While a certificate bucket (`expired` or `upcoming`) or `BusiestLocations` panel is not expanded, its bounded preview MUST update through normal 15-second Dashboard summary polling.
+   - Once expanded through a successful **Load more** request, the panel MUST capture and retain its preview and loaded rows independently of subsequent automatic summary refreshes (automatic summary polling MUST continue updating all other Dashboard metrics).
+   - For the initial **Load more** request on an unexpanded bucket/panel, `offset` equals the captured summary preview length (`limit = 20`); subsequent **Load more** requests MUST use the server-provided `nextOffset` from the previous paginated response rather than deriving the offset from the deduplicated row count.
    - Merged items MUST be deduplicated by unique key (`serialNumber` for certificates; `${scopeType}:${scopeId}` for busiest locations).
+   - Expanded lists MUST display their last refresh timestamp (`asOf` / `generatedAt`) and MUST reset back to live summary polling on manual refresh, scope change, principal change, or authorization denial / scope removal.
    - Pagination state MUST track the active `${principalKey}:${scopeKey}` and a monotonic request epoch reference so out-of-order responses from prior scopes or refreshes are discarded.
-   - Extra loaded items MUST reset on scope change, principal change, manual refresh, or authorization denial.
    - If a **Load more** request returns `nextOffset === undefined`, that bucket MUST be marked exhausted so the button does not re-trigger empty fetches.
-   - If a **Load more** request returns `401`, `403`, or `404`, the UI MUST clear extra paginated rows and trigger an immediate summary refetch so fail-closed access denial hides protected data.
+   - If a **Load more** request returns `401`, `403`, or `404`, the UI MUST immediately mark the active scope denied, hide all retained Dashboard summary data and evict cached summary queries without waiting for a follow-up summary refetch, clear extra paginated rows, invalidate any pending pagination requests via the monotonic epoch guard, and resume rendering only after an explicit authorized revalidation (scope change or manual **Retry** succeeding).
+   - *Known limitation:* Live offset-based pagination can still occasionally skip an item if rankings shift between consecutive **Load more** requests; snapshot-consistent backend pagination remains outside Phase 1.
 5. **Certificate Expiry Labeling:** Rows MUST display factual relative days (`Expired N day(s) ago` or `Expires in N day(s)`) and exact localized timestamp (`new Date(expiresAt).toLocaleString()`), without 30-day or 90-day threshold warnings.
 6. **Table Semantics:** All table components MUST use proper semantic table elements (`table`, `thead`, `tbody`, `tr`, `th`, `td`) with responsive horizontal scroll (`overflowX="auto"`).
 
@@ -2943,7 +2946,7 @@ The table below lists the HTTP endpoints the Dashboard UI calls. The three `/api
 
 ### 50.4 UI Error & Data-Quality Handling
 
-- **`401` / `403` / `404`:** Treated as access denied or scope unavailable; the UI immediately clears retained Dashboard snapshots and loaded pages, and renders a fail-closed unavailable state.
+- **`401` / `403` / `404` (or scope removal from `usePropertyTree`):** Treated as access denied or scope unavailable; the UI MUST immediately hide all retained Dashboard snapshots, evict cached summary queries, invalidate pending pagination requests, clear loaded pages, and render a fail-closed unavailable state without depending on a follow-up summary refetch—resuming rendering only after successful authorized revalidation.
 - **Background refresh failure with retained data:** Shows a non-destructive refresh warning banner while preserving the last valid snapshot.
 - **`dataQuality.state === 'partial'` or `'stale'`:** Renders a visible warning banner explaining partial status availability or stale refresh state without altering authoritative inventory totals.
 - **`500` / `502` / `503` (without retained data):** Renders an unavailable state with a manual **Retry** action.
@@ -3033,12 +3036,12 @@ export interface DashboardAttentionItem {
 
 Frontend unit and contract tests MUST verify:
 1. Dashboard consumes `dashboard/summary` with principal-scoped query keys and 15-second `propertyPollingInterval`.
-2. Scope options originate from `usePropertyTree()`, removed scopes halt requests without silent fallback, and `401`/`403`/`404` denials hide previously retained Dashboard data.
+2. Scope options originate from `usePropertyTree()`, removed scopes halt summary requests and immediately hide/evict retained data without silent fallback, and `401`/`403`/`404` denials on either summary or pagination immediately hide previously retained Dashboard data and invalidate pending pagination without waiting for a summary refetch.
 3. Dashboard does not invoke `usePropertyMap`, `usePropertyPortfolio`, `useDeviceEventsStream`, or `ALL_DEVICES_WILDCARD`, and does not render unsupported history/trend or resource-pressure views.
 4. Connectivity presents only mutually exclusive `Online`, `Offline`, and `Unknown` states without a fourth "Degraded" connectivity state.
 5. `ClientBands` renders factual `2.4 GHz`, `5 GHz`, and `6 GHz` totals, and `DeviceConnectivity` quick actions set the status filter before navigating to `/devices`.
-6. `CertificateExpiry` displays exact OWGW `expiresAt` values without 30/90-day thresholds, supports **Load more expired** / **Load more upcoming** via `dashboard/certificates`, and delegates `Open Device` navigation to `DashboardPage`.
-7. `BusiestLocations` groups live clients by authorized location, supports **Load more locations** via `dashboard/busiest-locations`, and delegates `Open Location` navigation to `DashboardPage`.
+6. `CertificateExpiry` displays exact OWGW `expiresAt` values without 30/90-day thresholds, supports **Load more expired** / **Load more upcoming** via `dashboard/certificates` using `nextOffset` and independent expanded snapshot retention with a refresh timestamp, and delegates `Open Device` navigation to `DashboardPage`.
+7. `BusiestLocations` groups live clients by authorized location, supports **Load more locations** via `dashboard/busiest-locations` using `nextOffset` and independent expanded snapshot retention with a refresh timestamp, and delegates `Open Location` navigation to `DashboardPage`.
 
 ## 53. Dashboard UI Delivery Status & Definition of Done
 
