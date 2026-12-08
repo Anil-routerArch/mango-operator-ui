@@ -355,6 +355,74 @@ test('expanded lists retain their own quality warnings until reset', async (t) =
   assert.doesNotMatch(app.text(), /Expanded expired|Expanded upcoming|Expanded busiest/);
 });
 
+for (const state of ['partial', 'stale']) {
+  test(`expanded lists retain the quality of their original ${state} previews`, async (t) => {
+    const app = await mountDashboard(t);
+    const summary = dashboardSummary(false, true);
+    const reply = deferred();
+    app.pending.set(endpoints.summary, reply);
+    reply.resolve({ ...summary, dataQuality: { ...summary.dataQuality, state } });
+    await app.refresh(summaryKey);
+    await until(() => assert.match(app.text(), state === 'partial'
+      ? /Some dashboard measurements are unavailable/ : /Showing the last usable operational snapshot/));
+
+    await expandPanels(app);
+    await app.click('Load more upcoming');
+    await until(() => assert.match(app.text(), /Expanded upcoming/));
+    app.state.updated = true;
+    await app.refresh(summaryKey);
+    await until(() => assert.match(app.text(), /Total Devices47/));
+
+    for (const label of ['Expired', 'Upcoming', 'Busiest locations']) {
+      assert.ok(app.text().includes(`${label} list contains ${state} data`));
+    }
+    assert.doesNotMatch(app.text(), /Some dashboard measurements are unavailable|Showing the last usable operational snapshot/);
+  });
+}
+
+test('later summary quality does not change the quality of lists that are already expanded', async (t) => {
+  const app = await mountDashboard(t);
+  await expandPanels(app);
+  const summary = dashboardSummary(true, true);
+  const reply = deferred();
+  app.pending.set(endpoints.summary, reply);
+  reply.resolve({ ...summary, dataQuality: { ...summary.dataQuality, state: 'partial' } });
+  await app.refresh(summaryKey);
+  await until(() => assert.match(app.text(), /Some dashboard measurements are unavailable/));
+  await app.click('Load more expired');
+  await app.click('Load more locations');
+  assert.doesNotMatch(app.text(), /(?:Expired|Busiest locations) list contains partial data/);
+});
+
+test('certificate expiry labels use completed days and keep exact timestamps', async (t) => {
+  const app = await mountDashboard(t);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const summary = dashboardSummary(false, true);
+  const cases = [
+    { minutes: -5, label: 'Expired less than a day ago' },
+    { minutes: -12 * 60, label: 'Expired less than a day ago' },
+    { minutes: -25 * 60, label: 'Expired 1 day ago' },
+    { minutes: 5 * 60, label: 'Expires in less than a day' },
+    { minutes: 49 * 60, label: 'Expires in 2 days' },
+  ].map((entry) => ({ ...entry, timestamp: new Date(now + entry.minutes * 60_000) }));
+  const rows = (expired) => cases.filter(({ minutes }) => (minutes < 0) === expired).map(({ minutes, timestamp }) => ({
+    ...summary.certificates.expired[0], serialNumber: `test-${minutes}`, expiresAt: timestamp.toISOString(),
+  }));
+  const reply = deferred();
+  app.pending.set(endpoints.summary, reply);
+  reply.resolve({
+    ...summary,
+    certificates: { ...summary.certificates, expired: rows(true), nextExpirations: rows(false) },
+  });
+  await app.refresh(summaryKey);
+  await until(() => {
+    for (const { label, timestamp } of cases) {
+      assert.ok(app.text().includes(`${label}${timestamp.toLocaleString()}`), label);
+    }
+  });
+});
+
 for (const [endpoint, label, offset] of [
   [endpoints.certificates, 'Load more expired', 5],
   [endpoints.busiest, 'Load more locations', 7],

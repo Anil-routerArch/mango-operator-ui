@@ -350,6 +350,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
     if (activeState.loading !== null || requestOffset === null) return;
     const requestScopeKey = activeScopeKey;
     const signal = paginationSignal();
+    const previewQuality = retainPaginationQuality(null, retainedData?.dataQuality.state);
     setState((current) => {
       const base = current.scopeKey === requestScopeKey ? current : makeEmpty(requestScopeKey);
       return { ...base, loading: bucketKey, error: null };
@@ -368,7 +369,10 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
           totalCount: page.totalCount ?? existingBucket.totalCount ?? capturedTotal,
           nextOffset: page.nextOffset ?? null,
           refreshedAt: pageRefreshedAt,
-          quality: retainPaginationQuality(existingBucket.quality, page.dataQuality?.state),
+          quality: retainPaginationQuality(
+            existingBucket.baseItems === null ? previewQuality : existingBucket.quality,
+            page.dataQuality?.state
+          ),
         };
         return {
           ...base,
@@ -420,6 +424,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
     const signal = paginationSignal();
     const capturedPreview = busiestLocationView.items;
     const capturedTotal = busiestLocationView.totalCount;
+    const previewQuality = retainPaginationQuality(null, retainedData?.dataQuality.state);
     const requestOffset = busiestLocationView.nextOffset;
     setBusiestLoadState((current) => {
       const base = current.scopeKey === requestScopeKey ? current : emptyBusiestLocationsLoadState(requestScopeKey);
@@ -445,7 +450,10 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
             totalCount: page.totalCount ?? base.bucket.totalCount ?? capturedTotal,
             nextOffset: page.nextOffset ?? null,
             refreshedAt: pageRefreshedAt,
-            quality: retainPaginationQuality(base.bucket.quality, page.dataQuality?.state),
+            quality: retainPaginationQuality(
+              base.bucket.baseItems === null ? previewQuality : base.bucket.quality,
+              page.dataQuality?.state
+            ),
           },
           loading: false,
           error: null,

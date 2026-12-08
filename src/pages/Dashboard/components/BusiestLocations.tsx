@@ -85,7 +85,7 @@ export const BusiestLocations: React.FC<{
           <Box as="table" width="100%" minW="720px" borderCollapse="collapse">
             <Box as="thead" bg="#f8fafc">
               <Box as="tr">
-                {['Location', 'Online APs', 'Total Clients', 'Band Distribution', 'Action'].map((header) => (
+                {['Location', 'Online Devices', 'Total Clients', 'Band Distribution', 'Action'].map((header) => (
                   <Box as="th" key={header} px={4} py={2} textAlign="left" fontSize="10px" color={themeColors.text.secondary}>
                     {header}
                   </Box>

@@ -9,8 +9,9 @@ const relativeExpiry = (expiresAt: string): string => {
   const timestamp = Date.parse(expiresAt);
   if (!Number.isFinite(timestamp)) return 'Invalid date';
   const delta = timestamp - Date.now();
-  const days = Math.max(1, Math.ceil(Math.abs(delta) / 86_400_000));
-  return delta <= 0 ? `Expired ${days} day${days === 1 ? '' : 's'} ago` : `Expires in ${days} day${days === 1 ? '' : 's'}`;
+  const days = Math.floor(Math.abs(delta) / 86_400_000);
+  const duration = days === 0 ? 'less than a day' : `${days} day${days === 1 ? '' : 's'}`;
+  return delta <= 0 ? `Expired ${duration} ago` : `Expires in ${duration}`;
 };
 
 const CertificateRows: React.FC<{
