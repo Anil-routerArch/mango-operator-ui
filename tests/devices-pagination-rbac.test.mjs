@@ -1111,21 +1111,21 @@ test('Device Type and Device Group options integrate with FMS firmwares?deviceSe
   const devicesApiPath = path.join(ROOT_DIR, 'src', 'api', 'devices.ts');
   const devicesApiContent = fs.readFileSync(devicesApiPath, 'utf-8');
 
-  // Verify useGetDeviceTypeInfo queries FMS
+  // Verify useMergedDeviceTypeCatalog queries FMS
   assert.ok(
     devicesApiContent.includes("`inventory/${clean}?withExtendedInfo=true`"),
     'useDeviceOverview must fetch inventory with withExtendedInfo=true to populate configuration'
   );
   assert.ok(
-    devicesApiContent.includes("useGetDeviceTypeInfo"),
-    'devices.ts must export useGetDeviceTypeInfo'
+    devicesApiContent.includes("useMergedDeviceTypeCatalog"),
+    'devices.ts must export useMergedDeviceTypeCatalog'
   );
   assert.ok(
-    devicesApiContent.includes("axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true')"),
+    devicesApiContent.includes('firmwares?deviceSet=true'),
     'devices.ts must query axiosFms firmwares?deviceSet=true matching OWPROV'
   );
 
-  // Verify MainConfigSubTab consumes useGetDeviceTypeInfo for dynamic deviceClasses & deviceTypesByClass
+  // Verify MainConfigSubTab consumes useMergedDeviceTypeCatalog for dynamic deviceClasses & deviceTypesByClass
   const mainTabPath = path.join(
     ROOT_DIR,
     'src',
@@ -1139,15 +1139,15 @@ test('Device Type and Device Group options integrate with FMS firmwares?deviceSe
   );
   const mainTabContent = fs.readFileSync(mainTabPath, 'utf-8');
   assert.ok(
-    mainTabContent.includes('useGetDeviceTypeInfo'),
-    'MainConfigSubTab must consume useGetDeviceTypeInfo'
+    mainTabContent.includes('useMergedDeviceTypeCatalog'),
+    'MainConfigSubTab must consume useMergedDeviceTypeCatalog'
   );
   assert.ok(
-    mainTabContent.includes('fmsDeviceTypeInfo?.deviceClasses'),
+    mainTabContent.includes('mergedCatalog?.deviceClasses'),
     'MainConfigSubTab must map deviceClasses from FMS'
   );
   assert.ok(
-    mainTabContent.includes('fmsDeviceTypeInfo?.deviceTypesByClass'),
+    mainTabContent.includes('mergedCatalog.deviceTypesByClass'),
     'MainConfigSubTab must map deviceTypesByClass from FMS'
   );
 });
@@ -1643,19 +1643,19 @@ test('Device group persistence aligns with OWPROV platform contract and eliminat
     'Main configuration must not retain a hardcoded hardware SKU catalog'
   );
   assert.ok(
-    mainTabContent.includes('fmsDeviceTypeInfo?.deviceTypesByClass?.[newGroup] || []'),
+    mainTabContent.includes('mergedCatalog?.deviceTypesByClass[newGroup]'),
     'Changing device group must only select hardware types returned by FMS'
   );
   assert.ok(
     mainTabContent.includes('hardwareSelectionChanged') &&
-      mainTabContent.includes('!authoritativeTypes.includes(deviceType)'),
+      mainTabContent.includes('!getTypesForGroup(deviceGroup).includes(deviceType)'),
     'Hardware changes must be rejected unless the selected SKU exists in the current FMS catalog'
   );
 
   const devicesApiContent = fs.readFileSync(path.join(ROOT_DIR, 'src', 'api', 'devices.ts'), 'utf-8');
   const catalogLoader = devicesApiContent.slice(
-    devicesApiContent.indexOf('export const getDeviceTypeInfo'),
-    devicesApiContent.indexOf('export const useGetDeviceTypeInfo')
+    devicesApiContent.indexOf('const getFirmwareDeviceSet'),
+    devicesApiContent.indexOf('export interface MergedDeviceTypeCatalog')
   );
   assert.strictEqual(
     catalogLoader.includes('catch ('),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosProv, axiosGw, axiosMdu, axiosFms, getMduBaseUrl } from './client';
 import type {
   InventoryTagApiResponse,
@@ -1628,22 +1628,159 @@ export const useStartTelemetry = () => {
   });
 };
 
-export interface DeviceTypeInfoResponse {
+export const FIRMWARE_CATALOG_STALE_TIME_MS = 30_000;
+
+const FIRMWARE_DEVICE_CATALOG_KEY = ['firmware-device-catalog'] as const;
+const AVAILABLE_FIRMWARE_KEY = ['available-firmware'] as const;
+
+export interface MergedDeviceTypeCatalog {
+  deviceClasses: string[];
+  deviceTypes: string[];
+  deviceTypesByClass: Record<string, string[]>;
+  missingDeviceTypes: Set<string>;
+}
+
+export interface DeviceTypeSetPayload {
   deviceTypes?: string[];
   deviceClasses?: string[];
   deviceTypesByClass?: Record<string, string[]>;
 }
 
-export const getDeviceTypeInfo = async (): Promise<DeviceTypeInfoResponse | null> => {
-  const res = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true');
+export interface DeviceTypeInfoResponse extends DeviceTypeSetPayload {
+  missingDeviceSet?: DeviceTypeSetPayload;
+}
+
+const isStringArray = (val: unknown): val is string[] =>
+  Array.isArray(val) && val.every((item) => typeof item === 'string');
+
+const isValidDeviceSetPayload = (data: unknown): data is DeviceTypeSetPayload =>
+  !!data &&
+  typeof data === 'object' &&
+  !Array.isArray(data) &&
+  isStringArray((data as DeviceTypeSetPayload).deviceTypes) &&
+  isStringArray((data as DeviceTypeSetPayload).deviceClasses) &&
+  !!(data as DeviceTypeSetPayload).deviceTypesByClass &&
+  typeof (data as DeviceTypeSetPayload).deviceTypesByClass === 'object' &&
+  !Array.isArray((data as DeviceTypeSetPayload).deviceTypesByClass) &&
+  Object.values((data as DeviceTypeSetPayload).deviceTypesByClass!).every(isStringArray);
+
+const isValidDeviceSetResponse = (data: unknown): data is DeviceTypeInfoResponse =>
+  isValidDeviceSetPayload(data) &&
+  ((data as DeviceTypeInfoResponse).missingDeviceSet === undefined ||
+    isValidDeviceSetPayload((data as DeviceTypeInfoResponse).missingDeviceSet));
+
+export const mergeDeviceTypeCatalogs = (
+  deviceSetInfo?: DeviceTypeSetPayload | null,
+  missingDeviceSetInfo?: DeviceTypeSetPayload | null
+): MergedDeviceTypeCatalog => {
+  const deviceClasses = Array.from(
+    new Set([...(deviceSetInfo?.deviceClasses || []), ...(missingDeviceSetInfo?.deviceClasses || [])])
+  );
+
+  const deviceTypesByClass: Record<string, string[]> = {};
+  const allClasses = new Set([
+    ...Object.keys(deviceSetInfo?.deviceTypesByClass || {}),
+    ...Object.keys(missingDeviceSetInfo?.deviceTypesByClass || {}),
+  ]);
+  for (const cls of allClasses) {
+    deviceTypesByClass[cls] = Array.from(
+      new Set([
+        ...(deviceSetInfo?.deviceTypesByClass?.[cls] || []),
+        ...(missingDeviceSetInfo?.deviceTypesByClass?.[cls] || []),
+      ])
+    );
+  }
+
+  const availableTypes = new Set<string>(deviceSetInfo?.deviceTypes || []);
+  for (const types of Object.values(deviceSetInfo?.deviceTypesByClass || {})) {
+    for (const t of types || []) availableTypes.add(t);
+  }
+
+  const missingDeviceTypes = new Set<string>();
+  for (const t of missingDeviceSetInfo?.deviceTypes || []) {
+    if (!availableTypes.has(t)) missingDeviceTypes.add(t);
+  }
+  for (const types of Object.values(missingDeviceSetInfo?.deviceTypesByClass || {})) {
+    for (const t of types || []) {
+      if (!availableTypes.has(t)) missingDeviceTypes.add(t);
+    }
+  }
+
+  return {
+    deviceClasses,
+    deviceTypes: Array.from(new Set([...availableTypes, ...missingDeviceTypes])),
+    deviceTypesByClass,
+    missingDeviceTypes,
+  };
+};
+
+const getUnifiedDeviceTypeCatalog = async (
+  signal: AbortSignal
+): Promise<MergedDeviceTypeCatalog> => {
+  const { data } = await axiosFms.get<DeviceTypeInfoResponse>('firmwares?deviceSet=true', {
+    signal,
+  });
+  if (!isValidDeviceSetResponse(data)) {
+    throw new Error('FMS returned an invalid hardware catalog.');
+  }
+  return mergeDeviceTypeCatalogs(data, data.missingDeviceSet);
+};
+
+export const useMergedDeviceTypeCatalog = (enabled = true) => {
+  const { data, isPending, isFetching, isError, refetch } = useQuery({
+    queryKey: FIRMWARE_DEVICE_CATALOG_KEY,
+    queryFn: ({ signal }) => getUnifiedDeviceTypeCatalog(signal),
+    staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
+    refetchInterval: FIRMWARE_CATALOG_STALE_TIME_MS,
+    enabled,
+  });
+
+  return {
+    mergedCatalog: enabled ? data : undefined,
+    isLoading: enabled && isPending,
+    failures: isError ? ['device-type catalog'] : [],
+    isFetching,
+    refetch: () => refetch({ cancelRefetch: false }),
+  };
+};
+
+export const invalidateFirmwareCatalogQueries = (
+  client: Pick<QueryClient, 'cancelQueries' | 'invalidateQueries'>
+): void => {
+  // A firmware mutation needs a new catalog snapshot even if a pre-mutation refresh is in flight.
+  void client.cancelQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
+  void client.invalidateQueries({ queryKey: FIRMWARE_DEVICE_CATALOG_KEY });
+  void client.invalidateQueries({ queryKey: AVAILABLE_FIRMWARE_KEY });
+};
+
+export const uploadFirmware = async (payload: Record<string, unknown> | FormData): Promise<unknown> => {
+  const res = await axiosFms.post('firmware', payload);
   return res.data;
 };
 
-export const useGetDeviceTypeInfo = () => {
-  return useQuery({
-    queryKey: ['get-device-type-info'],
-    queryFn: getDeviceTypeInfo,
-    staleTime: Infinity,
+export const useUploadFirmware = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: uploadFirmware,
+    onSuccess: () => {
+      invalidateFirmwareCatalogQueries(queryClient);
+    },
+  });
+};
+
+export const deleteFirmware = async (firmwareId: string): Promise<unknown> => {
+  const clean = firmwareId.trim();
+  const res = await axiosFms.delete(`firmware/${encodeURIComponent(clean)}`);
+  return res.data;
+};
+
+export const useDeleteFirmware = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: deleteFirmware,
+    onSuccess: () => {
+      invalidateFirmwareCatalogQueries(queryClient);
+    },
   });
 };
 
@@ -1685,7 +1822,7 @@ export const getAvailableFirmwares = async (deviceType: string): Promise<FmsFirm
 export const useGetAvailableFirmware = (deviceType?: string) => {
   const clean = (deviceType || '').trim();
   return useQuery({
-    queryKey: ['available-firmware', clean],
+    queryKey: [...AVAILABLE_FIRMWARE_KEY, clean],
     queryFn: () => getAvailableFirmwares(clean),
     enabled: Boolean(clean),
   });
