@@ -1,4 +1,4 @@
-import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
+import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import { AUTH_EXPIRED_TOKEN_CODE, AUTH_INVALID_TOKEN_CODE, DEFAULT_TIMEOUT_MS } from './constants';
 import { clearAuthenticatedQueryCache } from './queryClient';
 
@@ -57,6 +57,9 @@ export const axiosMdu: AxiosInstance = axios.create({
   ...defaultClientConfig,
   ...(initialMduBaseUrl ? { baseURL: initialMduBaseUrl } : {}),
 });
+
+type DashboardRequestConfig = AxiosRequestConfig & { dashboardHandlesDenial: true };
+export const dashboardRequestConfig: DashboardRequestConfig = { dashboardHandlesDenial: true };
 
 // OWPROV API v1 and v2 clients (dynamically updated upon endpoint discovery from OWSEC systemEndpoints)
 const initialProvBaseUrl = getProvBaseUrl();
@@ -215,7 +218,8 @@ coreAxiosInstances.forEach((client) => {
 // changed since those results were loaded.
 axiosMdu.interceptors.response.use(undefined, (error: AxiosError) => {
   if (error.response?.status === 403) {
-    clearAuthenticatedQueryCache();
+    // Dashboard must receive the error before it removes its own active queries.
+    clearAuthenticatedQueryCache((error.config as DashboardRequestConfig | undefined)?.dashboardHandlesDenial);
   }
   return Promise.reject(error);
 });
