@@ -601,6 +601,8 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
           <SimpleGrid columns={{ base: 1, xl: 2 }} gap={4} alignItems="start">
             <AttentionLocations
               attention={attention}
+              dataQuality={currentSummary?.dataQuality}
+              issue={issue}
               loading={query.isFetching || query.isPending}
               error={!attention && query.isError}
               onPage={changePage}

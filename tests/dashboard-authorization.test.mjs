@@ -376,3 +376,105 @@ for (const [endpoint, label, offset] of [
     assert.equal(app.calls.at(-1).params.offset, offset);
   });
 }
+
+for (const { name, quality, message, badge, warning } of [
+  { name: 'complete', quality: {}, message: 'No locations match the active issue filter', badge: '0' },
+  {
+    name: 'partial', quality: { state: 'partial' }, message: 'No reported matching locations',
+    badge: '0 reported', warning: 'Attention results may be incomplete.',
+  },
+  {
+    name: 'unavailable', quality: { state: 'unavailable' }, message: 'Attention results unavailable',
+    warning: 'Unable to establish current attention results.',
+  },
+  {
+    name: 'unverified inventory', quality: { inventoryAuthoritative: false }, message: 'Attention results unavailable',
+    warning: 'Unable to establish current attention results.',
+  },
+  {
+    name: 'stale', quality: { state: 'stale' }, message: 'No reported matching locations',
+    badge: '0 reported', warning: 'Attention results are stale.',
+  },
+]) {
+  test(`a ${name} empty attention response shows the corresponding empty state`, async (t) => {
+    const app = await mountDashboard(t);
+    const summary = dashboardSummary(false, true);
+    const metrics = name === 'complete' ? {
+      ...summary.summary, onlineDevices: 40, offlineDevices: 0, unknownDevices: 0,
+      statusMeasuredFor: 40, affectedLocations: 0, onlinePercent: 100, statusCoveragePercent: 100,
+    } : summary.summary;
+    const reply = deferred();
+    app.pending.set(endpoints.summary, reply);
+    reply.resolve({
+      ...summary,
+      summary: metrics,
+      attention: { ...summary.attention, items: [], totalCount: 0 },
+      dataQuality: { ...summary.dataQuality, unknownDeviceCount: metrics.unknownDevices, ...quality },
+    });
+    await app.refresh(summaryKey);
+    await until(() => assert.ok(app.text().includes(message)));
+    assert.ok(app.text().includes(`Locations Requiring Attention${badge ?? ''}Direct authorized assignments`));
+    if (warning) {
+      assert.ok(app.text().includes(warning));
+      assert.doesNotMatch(app.text(), /No locations match the active issue filter/);
+    }
+  });
+}
+
+for (const [state, warning] of [
+  ['partial', 'Attention results may be incomplete.'],
+  ['stale', 'Attention results are stale.'],
+]) {
+  test(`${state} attention retains the reported rows and Unknown issue badges`, async (t) => {
+    const app = await mountDashboard(t);
+    const summary = dashboardSummary(false, true);
+    const reply = deferred();
+    app.pending.set(endpoints.summary, reply);
+    reply.resolve({ ...summary, dataQuality: { ...summary.dataQuality, state, unknownDeviceCount: 4 } });
+    await app.refresh(summaryKey);
+    await until(() => assert.ok(app.text().includes(warning)));
+    assert.match(app.text(), /Locations Requiring Attention1 reported/);
+    assert.match(app.text(), /Unknown · 1/);
+    assert.match(app.text(), /Investigate/);
+  });
+}
+
+test('attention uses the filtered response quality even when a newer response supplies KPIs', async (t) => {
+  const app = await mountDashboard(t);
+  const [[key, summary]] = queryClient.getQueriesData({ queryKey: summaryKey });
+  const [, , filters, revision] = key;
+  const { dataUpdatedAt } = queryClient.getQueryState(key);
+  queryClient.setQueryData([...summaryKey, { ...filters, issue: 'offline' }, revision], {
+    ...summary,
+    summary: { ...summary.summary, totalDevices: 99 },
+    attention: { ...summary.attention, items: [], totalCount: 0 },
+    dataQuality: { ...summary.dataQuality, partial: true },
+  }, { updatedAt: dataUpdatedAt - 1 });
+  await app.click('Offline');
+  await until(() => assert.match(app.text(), /No reported matching locations/));
+  assert.match(app.text(), /Attention results may be incomplete/);
+  assert.match(app.text(), /Total Devices40/);
+  assert.doesNotMatch(app.text(), /Total Devices99/);
+});
+
+test('unknown connectivity qualifies an Offline result and remains a factual Unknown result', async (t) => {
+  const app = await mountDashboard(t);
+  const summary = dashboardSummary(false, true);
+  const dataQuality = { ...summary.dataQuality, unknownDeviceCount: 4 };
+  const offline = deferred();
+  app.pending.set(endpoints.summary, offline);
+  await app.click('Offline');
+  await act(async () => { offline.resolve({
+    ...summary, attention: { ...summary.attention, items: [], totalCount: 0 }, dataQuality,
+  }); });
+  await until(() => assert.match(app.text(), /Locations Requiring Attention0 reported/));
+
+  const unknown = deferred();
+  app.pending.set(endpoints.summary, unknown);
+  await app.click('Unknown');
+  const items = summary.attention.items.map((item) => ({ ...item, offlineDevices: 0, affectedDevices: 1, primaryReason: 'unknown' }));
+  await act(async () => { unknown.resolve({ ...summary, attention: { ...summary.attention, items }, dataQuality }); });
+  await until(() => assert.match(app.text(), /Unknown · 1/));
+  assert.match(app.text(), /Locations Requiring Attention1Direct authorized assignments/);
+  assert.doesNotMatch(app.text(), /Attention results may be incomplete/);
+});
