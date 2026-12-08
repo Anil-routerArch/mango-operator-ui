@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { axiosMdu, axiosProv } from './client';
+import { axiosMdu, axiosProv, dashboardRequestConfig } from './client';
+import { retryScopeRequest } from './errors';
 import { getModularConfigurationsBatch, type ModularConfigurationApiResponse } from './modularConfigurations';
 
 export type PropertyScopeType = 'property' | 'venue';
@@ -354,11 +355,15 @@ export const useOwprovRawTree = (enabled = true) =>
     enabled,
   });
 
-export const usePropertyTree = () =>
+export const usePropertyTree = (dashboard?: { principalKey: string; revision: number; enabled: boolean }) =>
   useQuery({
-    queryKey: ['property-tree'],
-    queryFn: async () => {
-      const { data } = await axiosMdu.get<{ nodes: PropertyTreeNode[] }>('properties/tree');
+    queryKey: dashboard
+      ? ['dashboard-property-tree', dashboard.principalKey, dashboard.revision]
+      : ['property-tree'],
+    queryFn: async (context) => {
+      const { data } = await axiosMdu.get<{ nodes: PropertyTreeNode[] }>(
+        'properties/tree', dashboard ? { ...dashboardRequestConfig, signal: context.signal } : undefined
+      );
       // The MDU tree contract is structural. Older MDU/OWPROV payloads can
       // still contain Device arrays; normalize to the documented contract so
       // Device identities are consumed only through scoped inventory APIs.
@@ -367,7 +372,8 @@ export const usePropertyTree = () =>
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
-    retry: 1,
+    retry: dashboard ? retryScopeRequest : 1,
+    enabled: dashboard?.enabled ?? true,
   });
 
 export const usePropertyPortfolio = (enabled = true) =>
