@@ -30,7 +30,6 @@ import { ClientBands } from './components/ClientBands';
 import { CertificateExpiry } from './components/CertificateExpiry';
 import { DashboardMetrics } from './components/DashboardMetrics';
 import { DeviceConnectivity } from './components/DeviceConnectivity';
-import { MonitoringCoverage } from './components/MonitoringCoverage';
 import {
   attentionPageIndex,
   dashboardMetricAvailability,
@@ -586,9 +585,8 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
             onIssue={(next) => changeIssue(issue === next ? 'all' : next)}
           />
 
-          <SimpleGrid columns={{ base: 1, lg: 2, xl: 3 }} gap={4}>
+          <SimpleGrid columns={{ base: 1, lg: 2 }} gap={4}>
             <DeviceConnectivity summary={retainedData.summary} availability={availability} onSelectStatus={openDeviceTableWithStatus} />
-            <MonitoringCoverage summary={retainedData.summary} availability={availability} asOf={summaryFreshness} />
             <ClientBands clients={availability.clients ? retainedData.clients : undefined} />
           </SimpleGrid>
 

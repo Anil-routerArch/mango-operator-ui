@@ -59,17 +59,17 @@ test('inventory, status, client reporting and certificates remain independent', 
   const certificates = { knownExpiryDevices: 2, unknownExpiryDevices: 8 };
 
   assert.deepEqual(dashboardMetricAvailability(noStatus, quality, noClients, noLocations, certificates), {
-    inventory: true, connectivity: false, sanity: false, clients: false, busiestLocations: false, certificates: true,
+    inventory: true, connectivity: false, clients: false, busiestLocations: false, certificates: true,
   });
   assert.deepEqual(dashboardMetricAvailability({ ...noStatus, statusMeasuredFor: 10, onlineDevices: 6 },
     { ...quality, inventoryAuthoritative: false }, { totalClients: 0, devicesWithData: 6 }), {
-    inventory: false, connectivity: true, sanity: true, clients: true, busiestLocations: false, certificates: false,
+    inventory: false, connectivity: true, clients: true, busiestLocations: false, certificates: false,
   });
   assert.equal(dashboardMetricAvailability(noStatus, quality, undefined, undefined,
     { knownExpiryDevices: 0, unknownExpiryDevices: 0 }).certificates, false);
   assert.deepEqual(dashboardMetricAvailability({ ...noStatus, totalDevices: 0 }, quality, noClients, noLocations,
     { knownExpiryDevices: 0, unknownExpiryDevices: 0 }), {
-    inventory: true, connectivity: true, sanity: false, clients: true, busiestLocations: true, certificates: true,
+    inventory: true, connectivity: true, clients: true, busiestLocations: true, certificates: true,
   });
 });
 

@@ -47,7 +47,6 @@ export const dashboardMetricAvailability = (
   return {
     inventory,
     connectivity,
-    sanity: connectivity && summary.onlineDevices > 0,
     clients: Boolean(clients && (connectivity || clients.devicesWithData > 0)),
     busiestLocations: Boolean(busiestLocations && (
       connectivity || busiestLocations.items.some((item) => item.devicesWithData > 0)
