@@ -13,8 +13,8 @@ export const pageTimes = {
   upcoming: '2026-11-19T13:11:00Z',
   busiest: '2026-11-19T13:12:00Z',
 };
-const dataQuality = (asOf) => ({
-  asOf, generatedAt: asOf, authorizationAsOf: asOf, inventoryAuthoritative: true, state: 'complete',
+const dataQuality = (asOf, state = 'complete') => ({
+  asOf, generatedAt: asOf, authorizationAsOf: asOf, inventoryAuthoritative: true, state,
 });
 const property = { id: 'property-a', type: 'property', name: 'Test Property' };
 const venue = { id: 'venue-a', type: 'venue', name: 'Test Venue', children: [] };
@@ -74,6 +74,7 @@ export function mockDashboardMdu() {
   const calls = [];
   const failures = new Map();
   const pending = new Map();
+  const pageQuality = new Map();
   const state = { hasVenue: true, updated: false };
 
   async function adapter(config) {
@@ -96,14 +97,14 @@ export function mockDashboardMdu() {
         items: [certificate(status === 'expired' ? 'Expanded expired' : 'Expanded upcoming', status)],
         totalCount: status === 'expired' ? 12 : 15,
         nextOffset: status === 'expired' ? 5 : 6,
-        dataQuality: dataQuality(pageTimes[status]),
+        dataQuality: dataQuality(pageTimes[status], pageQuality.get(status)),
       };
     } else if (url === endpoints.busiest) {
       data = {
         items: [location('Expanded busiest', 'venue-b')],
         totalCount: 17,
         nextOffset: 7,
-        dataQuality: dataQuality(pageTimes.busiest),
+        dataQuality: dataQuality(pageTimes.busiest, pageQuality.get('busiest')),
       };
     } else {
       throw new Error(`Unexpected request: ${url}`);
@@ -115,5 +116,5 @@ export function mockDashboardMdu() {
     return response;
   }
 
-  return { adapter, calls, failures, pending, state };
+  return { adapter, calls, failures, pending, pageQuality, state };
 }

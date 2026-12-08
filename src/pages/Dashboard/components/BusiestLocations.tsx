@@ -3,6 +3,7 @@ import { Box, Button, Flex, Text } from '@chakra-ui/react';
 import type { DashboardBusiestLocationItem } from '@/api';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
+import { paginationQualityMessage, type PaginationQuality } from '../dashboardState';
 
 const BAND_COLORS = {
   g2: '#0284c7',
@@ -16,6 +17,7 @@ export const BusiestLocations: React.FC<{
   remaining: number;
   unavailable: boolean;
   expandedRefreshedAt?: string | null;
+  quality: PaginationQuality;
   loading: boolean;
   loadError?: string | null;
   onLoadMore: () => void;
@@ -26,11 +28,14 @@ export const BusiestLocations: React.FC<{
   remaining,
   unavailable,
   expandedRefreshedAt,
+  quality,
   loading,
   loadError,
   onLoadMore,
   onOpenLocation,
 }) => {
+  const warning = paginationQualityMessage('Busiest locations list', quality);
+  const reported = quality === 'partial' ? ' reported' : '';
   return (
     <Box bg="#fff" border="1px solid" borderColor={themeColors.panel.border} borderRadius="10px" overflow="hidden">
       <Flex
@@ -48,7 +53,7 @@ export const BusiestLocations: React.FC<{
             <Icon name="radio" size={16} color="#4f46e5" />
             <Text fontSize="16px" fontWeight="700">Busiest Locations by Connected Clients</Text>
             <Box bg="#eef2ff" color="#4f46e5" borderRadius="10px" px={2} fontSize="10px" fontWeight="700">
-              {unavailable ? '—' : totalCount.toLocaleString()}
+              {unavailable ? '—' : `${totalCount.toLocaleString()}${reported}`}
             </Box>
           </Flex>
           <Text fontSize="11px" color={themeColors.text.muted}>
@@ -147,7 +152,7 @@ export const BusiestLocations: React.FC<{
         </Box>
       )}
 
-      {(items.length > 0 || loadError || remaining > 0 || expandedRefreshedAt) && (
+      {(items.length > 0 || loadError || remaining > 0 || expandedRefreshedAt || warning) && (
         <Flex
           px={4}
           py={3}
@@ -160,13 +165,14 @@ export const BusiestLocations: React.FC<{
         >
           <Box>
             <Text fontSize="11px" color={loadError ? '#b91c1c' : themeColors.text.muted}>
-              {loadError || `Showing ${items.length.toLocaleString()} of ${totalCount.toLocaleString()} location${totalCount === 1 ? '' : 's'} with connected clients.`}
+              {loadError || `Showing ${items.length.toLocaleString()} of ${totalCount.toLocaleString()}${reported} location${totalCount === 1 ? '' : 's'} with connected clients.`}
             </Text>
             {expandedRefreshedAt && (
               <Text fontSize="10px" color={themeColors.text.muted}>
                 List snapshot: {new Date(expandedRefreshedAt).toLocaleString()}
               </Text>
             )}
+            {warning && <Text fontSize="11px" color="#92400e" role="status">{warning}</Text>}
           </Box>
           {remaining > 0 && (
             <Button

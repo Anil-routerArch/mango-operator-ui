@@ -14,6 +14,7 @@ import {
   type DashboardBusiestLocationItem,
   type DashboardCertificateItem,
   type DashboardCertificateStatus,
+  type DashboardDataQuality,
   type DashboardIssue,
   type DashboardSummaryFilters,
   type DashboardSummaryResponse,
@@ -37,7 +38,9 @@ import {
   hasScopeRemoval,
   limitDashboardSearch,
   remainingResults,
+  retainPaginationQuality,
   scopeValue,
+  type PaginationQuality,
   type ScopeOption,
 } from './dashboardState';
 
@@ -72,6 +75,7 @@ type PaginatedBucket<T> = {
   totalCount: number | null;
   nextOffset: number | null;
   refreshedAt: string | null;
+  quality: PaginationQuality;
 };
 
 const emptyBucket = <T,>(): PaginatedBucket<T> => ({
@@ -80,6 +84,7 @@ const emptyBucket = <T,>(): PaginatedBucket<T> => ({
   totalCount: null,
   nextOffset: null,
   refreshedAt: null,
+  quality: null,
 });
 
 const resolveBucketView = <T,>(
@@ -95,6 +100,7 @@ const resolveBucketView = <T,>(
       remaining: remainingResults(liveTotal, livePreview.length),
       nextOffset: livePreview.length < liveTotal ? livePreview.length : null,
       refreshedAt: null as string | null,
+      quality: null,
     };
   }
   return {
@@ -103,6 +109,7 @@ const resolveBucketView = <T,>(
     remaining: remainingResults(bucket.totalCount ?? liveTotal, bucket.nextOffset),
     nextOffset: bucket.nextOffset,
     refreshedAt: bucket.refreshedAt,
+    quality: bucket.quality,
   };
 };
 
@@ -336,7 +343,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
       items: T[];
       totalCount: number;
       nextOffset?: number;
-      dataQuality?: { asOf?: string; generatedAt?: string };
+      dataQuality: DashboardDataQuality;
     }>,
     errorMessage: string
   ) => {
@@ -350,6 +357,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
     try {
       const page = await fetcher(requestOffset, signal);
       if (signal.aborted) return;
+      if (page.dataQuality?.state === 'unavailable') throw new Error(errorMessage);
       const pageRefreshedAt = page.dataQuality?.asOf || page.dataQuality?.generatedAt || summaryFreshness;
       setState((current) => {
         const base = current.scopeKey === requestScopeKey ? current : makeEmpty(requestScopeKey);
@@ -360,6 +368,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
           totalCount: page.totalCount ?? existingBucket.totalCount ?? capturedTotal,
           nextOffset: page.nextOffset ?? null,
           refreshedAt: pageRefreshedAt,
+          quality: retainPaginationQuality(existingBucket.quality, page.dataQuality?.state),
         };
         return {
           ...base,
@@ -424,6 +433,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
         limit: DASHBOARD_PAGE_LIMIT,
       }, signal);
       if (signal.aborted) return;
+      if (page.dataQuality?.state === 'unavailable') throw new Error('Busiest locations page is unavailable.');
       const pageRefreshedAt = page.dataQuality?.asOf || page.dataQuality?.generatedAt || summaryFreshness;
       setBusiestLoadState((current) => {
         const base = current.scopeKey === requestScopeKey ? current : emptyBusiestLocationsLoadState(requestScopeKey);
@@ -435,6 +445,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
             totalCount: page.totalCount ?? base.bucket.totalCount ?? capturedTotal,
             nextOffset: page.nextOffset ?? null,
             refreshedAt: pageRefreshedAt,
+            quality: retainPaginationQuality(base.bucket.quality, page.dataQuality?.state),
           },
           loading: false,
           error: null,
@@ -605,6 +616,8 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
               remainingUpcoming={upcomingCertView.remaining}
               expiredRefreshedAt={expiredCertView.refreshedAt}
               upcomingRefreshedAt={upcomingCertView.refreshedAt}
+              expiredQuality={expiredCertView.quality}
+              upcomingQuality={upcomingCertView.quality}
               loadingStatus={certLoadState.loading}
               loadError={certLoadState.error}
               onLoadMore={handleLoadMoreCertificates}
@@ -618,6 +631,7 @@ const DashboardSession: React.FC<{ principalKey: string }> = ({ principalKey }) 
             remaining={busiestLocationView.remaining}
             unavailable={!availability.busiestLocations && !busiestLocationView.refreshedAt}
             expandedRefreshedAt={busiestLocationView.refreshedAt}
+            quality={busiestLocationView.quality}
             loading={busiestLoadState.loading}
             loadError={busiestLoadState.error}
             onLoadMore={handleLoadMoreBusiestLocations}

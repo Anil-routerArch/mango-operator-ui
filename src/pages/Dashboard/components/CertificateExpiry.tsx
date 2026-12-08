@@ -3,6 +3,7 @@ import { Box, Button, Flex, SimpleGrid, Text } from '@chakra-ui/react';
 import type { DashboardCertificateItem, DashboardCertificateStatus, DashboardCertificates } from '@/api';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
+import { paginationQualityMessage, type PaginationQuality } from '../dashboardState';
 
 const relativeExpiry = (expiresAt: string): string => {
   const timestamp = Date.parse(expiresAt);
@@ -46,6 +47,8 @@ export const CertificateExpiry: React.FC<{
   remainingUpcoming: number;
   expiredRefreshedAt: string | null;
   upcomingRefreshedAt: string | null;
+  expiredQuality: PaginationQuality;
+  upcomingQuality: PaginationQuality;
   loadingStatus?: DashboardCertificateStatus | null;
   loadError?: string | null;
   onLoadMore: (status: DashboardCertificateStatus) => void;
@@ -60,12 +63,18 @@ export const CertificateExpiry: React.FC<{
   remainingUpcoming,
   expiredRefreshedAt,
   upcomingRefreshedAt,
+  expiredQuality,
+  upcomingQuality,
   loadingStatus,
   loadError,
   onLoadMore,
   onOpenDevice,
 }) => {
   const hasRows = expiredItems.length > 0 || upcomingItems.length > 0;
+  const expiredWarning = paginationQualityMessage('Expired list', expiredQuality);
+  const upcomingWarning = paginationQualityMessage('Upcoming list', upcomingQuality);
+  const expiredLabel = expiredQuality === 'partial' ? 'reported expired' : 'expired';
+  const upcomingLabel = upcomingQuality === 'partial' ? 'reported upcoming' : 'upcoming';
 
   return (
     <Box bg="#fff" border="1px solid" borderColor={themeColors.panel.border} borderRadius="10px" overflow="hidden">
@@ -100,12 +109,12 @@ export const CertificateExpiry: React.FC<{
           </Box>
         </Box>
       )}
-      {(loadError || remainingExpired > 0 || remainingUpcoming > 0 || expiredRefreshedAt || upcomingRefreshedAt) && (
+      {(loadError || remainingExpired > 0 || remainingUpcoming > 0 || expiredRefreshedAt || upcomingRefreshedAt || expiredWarning || upcomingWarning) && (
         <Flex px={4} py={3} align="center" justify="space-between" gap={2} wrap="wrap" borderTop="1px solid" borderColor={themeColors.panel.divider}>
           <Box>
             <Text fontSize="11px" color={loadError ? '#b91c1c' : themeColors.text.muted}>
               {loadError || (certificates || (expiredRefreshedAt && upcomingRefreshedAt)
-                ? `Showing ${expiredItems.length} of ${expiredTotalCount} expired and ${upcomingItems.length} of ${upcomingTotalCount} upcoming.`
+                ? `Showing ${expiredItems.length} of ${expiredTotalCount} ${expiredLabel} and ${upcomingItems.length} of ${upcomingTotalCount} ${upcomingLabel}.`
                 : 'Some live certificate counts are unavailable.')}
             </Text>
             {expiredRefreshedAt && (
@@ -118,6 +127,8 @@ export const CertificateExpiry: React.FC<{
                 Upcoming list snapshot: {new Date(upcomingRefreshedAt).toLocaleString()}
               </Text>
             )}
+            {expiredWarning && <Text fontSize="11px" color="#92400e" role="status">{expiredWarning}</Text>}
+            {upcomingWarning && <Text fontSize="11px" color="#92400e" role="status">{upcomingWarning}</Text>}
           </Box>
           <Flex gap={2} wrap="wrap">
             {remainingExpired > 0 && (

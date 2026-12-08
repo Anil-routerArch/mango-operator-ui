@@ -91,7 +91,7 @@ async function mountDashboard(t) {
   const text = () => host.textContent;
   const click = async (label) => {
     const button = Array.from(host.querySelectorAll('button')).find(
-      (item) => item.textContent.trim().startsWith(label)
+      (item) => item.textContent.trim().startsWith(label) || item.getAttribute('aria-label') === label
     );
     assert.ok(button && !button.disabled, `Expected enabled button: ${label}`);
     await act(async () => { button.click(); });
@@ -323,3 +323,56 @@ test('a background summary refresh preserves each expanded list and its paginati
     assert.equal(app.calls.at(-1).params.offset, offset);
   }
 });
+
+test('expanded lists retain their own quality warnings until reset', async (t) => {
+  const app = await mountDashboard(t);
+  app.pageQuality.set('expired', 'partial');
+  app.pageQuality.set('busiest', 'partial');
+  await expandPanels(app);
+  assert.match(app.text(), /Expired list contains partial data/);
+  assert.match(app.text(), /Busiest locations list contains partial data/);
+  assert.doesNotMatch(app.text(), /Upcoming list contains/);
+  assert.match(app.text(), /of 12 reported expired/);
+  assert.match(app.text(), /of 17 reported locations/);
+
+  app.pageQuality.set('upcoming', 'stale');
+  await app.click('Load more upcoming');
+  await until(() => assert.match(app.text(), /Upcoming list contains stale data/));
+  assert.match(app.text(), /Expanded upcoming/);
+
+  app.pageQuality.clear();
+  await app.click('Load more expired');
+  assert.equal(app.calls.at(-1).params.offset, 5);
+  app.state.updated = true;
+  await app.refresh(summaryKey);
+  await until(() => assert.match(app.text(), /Total Devices47/));
+  assert.match(app.text(), /Expired list contains partial data/);
+  assert.match(app.text(), /Upcoming list contains stale data/);
+  assert.match(app.text(), /Busiest locations list contains partial data/);
+
+  await app.click('Refresh data');
+  await until(() => assert.doesNotMatch(app.text(), /list contains (partial|stale) data/));
+  assert.doesNotMatch(app.text(), /Expanded expired|Expanded upcoming|Expanded busiest/);
+});
+
+for (const [endpoint, label, offset] of [
+  [endpoints.certificates, 'Load more expired', 5],
+  [endpoints.busiest, 'Load more locations', 7],
+]) {
+  test(`${endpoint} keeps its retained rows and retry offset after an unavailable page`, async (t) => {
+    const app = await mountDashboard(t);
+    await expandPanels(app);
+    const unavailablePage = deferred();
+    app.pending.set(endpoint, unavailablePage);
+    await app.click(label);
+    await act(async () => {
+      unavailablePage.resolve({ items: [], totalCount: 0, dataQuality: { state: 'unavailable' } });
+    });
+    await until(() => assert.match(app.text(), /Unable to load additional/));
+    assert.match(app.text(), /Expanded expired/);
+    assert.match(app.text(), /Expanded busiest/);
+
+    await app.click(label);
+    assert.equal(app.calls.at(-1).params.offset, offset);
+  });
+}

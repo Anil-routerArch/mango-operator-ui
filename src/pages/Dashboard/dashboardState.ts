@@ -61,3 +61,19 @@ export const dashboardMetricAvailability = (
 
 export const remainingResults = (totalCount: number, nextOffset: number | null): number =>
   nextOffset === null ? 0 : Math.max(0, totalCount - nextOffset);
+
+export type PaginationQuality = 'partial' | 'stale' | null;
+
+export const retainPaginationQuality = (
+  previous: PaginationQuality, state?: DashboardDataQuality['state']
+): PaginationQuality => {
+  if (previous === 'partial' || state === 'partial') return 'partial';
+  if (previous === 'stale' || state === 'stale') return 'stale';
+  return null;
+};
+
+export const paginationQualityMessage = (label: string, quality: PaginationQuality): string | undefined => {
+  if (quality === 'partial') return `${label} contains partial data. Results may be incomplete.`;
+  if (quality === 'stale') return `${label} contains stale data. Some results may have changed.`;
+  return undefined;
+};
