@@ -22,7 +22,7 @@ import { loginStyles } from './loginStyles';
 export const LoginPage: React.FC = () => {
   const {
     isAuthenticated, login, submitMfa, isLoading, error, mfaChallenge, clearError,
-    loginRequirement, clearLoginRequirement,
+    loginRequirement, clearLoginRequirement, clearMfaChallenge,
   } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -53,6 +53,9 @@ export const LoginPage: React.FC = () => {
 
     if (mfaChallenge) {
       await submitMfa(mfaCode, rememberMe).catch(() => false);
+      if (!useAuthStore.getState().mfaChallenge) {
+        setMfaCode('');
+      }
       return;
     }
 
@@ -63,8 +66,12 @@ export const LoginPage: React.FC = () => {
   const handlePasswordChange = async (newPassword: string) => {
     setMfaCode('');
     await login({ userId, password, newPassword }, rememberMe).catch(() => false);
-    if (useAuthStore.getState().mfaChallenge) {
+    const { mfaChallenge: nextMfaChallenge, loginRequirement: nextRequirement } = useAuthStore.getState();
+    if (nextMfaChallenge) {
       setPassword(newPassword);
+    } else if (nextRequirement !== 'password-change') {
+      setPassword('');
+      setShowPassword(false);
     }
   };
 
@@ -73,6 +80,13 @@ export const LoginPage: React.FC = () => {
     setMfaCode('');
     setShowPassword(false);
     clearLoginRequirement();
+  };
+
+  const cancelMfaChallenge = () => {
+    setPassword('');
+    setMfaCode('');
+    setShowPassword(false);
+    clearMfaChallenge();
   };
 
   return (
@@ -256,6 +270,22 @@ export const LoginPage: React.FC = () => {
                 'Sign In'
               )}
             </Button>
+            {mfaChallenge && (
+              <Button
+                type="button"
+                variant="outline"
+                borderColor={themeColors.input.cancelBorder}
+                bg={themeColors.input.cancelBg}
+                _hover={{ bg: themeColors.canvas.bg }}
+                color={themeColors.text.secondary}
+                borderRadius="4px"
+                fontSize="14px"
+                disabled={isLoading}
+                onClick={cancelMfaChallenge}
+              >
+                Back to sign in
+              </Button>
+            )}
           </VStack>
         </form>}
       </Box>

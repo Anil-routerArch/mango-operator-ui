@@ -39,7 +39,7 @@ export function UserActionsMenu({ user }: { user: User }) {
     },
     'reset-mfa': {
       label: 'Reset MFA',
-      description: `Reset MFA for ${user.email}? This disables their current MFA configuration.`,
+      description: `Reset MFA for ${user.email}? This will disable MFA and remove all registered mobile numbers from this account. The user will need to configure MFA again to restore multi-factor authentication.`,
       success: 'MFA reset.',
     },
     'reset-password': {
