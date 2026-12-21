@@ -15,9 +15,13 @@ import {
 import { useAuthStore } from '@/stores/authStore';
 import { themeColors } from '@/theme';
 import logoDark from '@/assets/logo-dark.png';
+import { RequiredPasswordChangeForm } from './RequiredPasswordChangeForm';
 
 export const LoginPage: React.FC = () => {
-  const { isAuthenticated, login, submitMfa, isLoading, error, mfaChallenge, clearError } = useAuthStore();
+  const {
+    isAuthenticated, login, submitMfa, isLoading, error, mfaChallenge, clearError,
+    loginRequirement, clearLoginRequirement,
+  } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -26,33 +30,47 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [mfaCode, setMfaCode] = useState('');
+  const requiresPasswordChange = loginRequirement === 'password-change';
+  const notice = loginRequirement === 'email-verification'
+    ? 'Verify your email before signing in. Check your inbox or ask your administrator to resend the verification email.'
+    : error;
 
   // If already authenticated, redirect immediately to dashboard
   useEffect(() => {
     if (isAuthenticated) {
-      const returnUrl = (location.state as any)?.from?.pathname || '/dashboard';
+      const state = location.state as { from?: { pathname?: string } } | null;
+      const returnUrl = state?.from?.pathname || '/dashboard';
       navigate(returnUrl, { replace: true });
     }
   }, [isAuthenticated, navigate, location]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     clearError();
 
     if (mfaChallenge) {
-      const ok = await submitMfa(mfaCode, rememberMe).catch(() => false);
-      if (ok) {
-        const returnUrl = (location.state as any)?.from?.pathname || '/dashboard';
-        navigate(returnUrl, { replace: true });
-      }
+      await submitMfa(mfaCode, rememberMe).catch(() => false);
       return;
     }
 
-    const ok = await login({ userId, password }, rememberMe).catch(() => false);
-    if (ok) {
-      const returnUrl = (location.state as any)?.from?.pathname || '/dashboard';
-      navigate(returnUrl, { replace: true });
+    setMfaCode('');
+    await login({ userId, password }, rememberMe).catch(() => false);
+  };
+
+  const handlePasswordChange = async (newPassword: string) => {
+    setMfaCode('');
+    await login({ userId, password, newPassword }, rememberMe).catch(() => false);
+    if (useAuthStore.getState().mfaChallenge) {
+      setPassword(newPassword);
     }
+  };
+
+  const cancelPasswordChange = () => {
+    setPassword('');
+    setMfaCode('');
+    setShowPassword(false);
+    clearLoginRequirement();
   };
 
   return (
@@ -89,16 +107,19 @@ export const LoginPage: React.FC = () => {
           {/* Header inside Card */}
           <VStack gap={1} mb={6} align="start">
             <Heading as="h1" size="lg" color={themeColors.text.title} fontWeight="700">
-              Welcome Back!
+              {requiresPasswordChange ? 'Change your password' : 'Welcome Back!'}
             </Heading>
             <Text fontSize="13px" color={themeColors.text.secondary}>
-              Enter your email and password to sign in
+              {requiresPasswordChange
+                ? 'Choose a new password to finish signing in.'
+                : 'Enter your email and password to sign in'}
             </Text>
           </VStack>
 
         {/* Error Notification */}
-        {error && (
+        {notice && (
           <Box
+            role="alert"
             bg={themeColors.status.error.bg}
             color={themeColors.status.error.text}
             border="1px solid"
@@ -108,12 +129,18 @@ export const LoginPage: React.FC = () => {
             mb={5}
             fontSize="12px"
           >
-            {error}
+            {notice}
           </Box>
         )}
 
         {/* Login Form */}
-        <form onSubmit={handleSubmit}>
+        {requiresPasswordChange ? (
+          <RequiredPasswordChangeForm
+            isSubmitting={isLoading}
+            onSubmit={handlePasswordChange}
+            onCancel={cancelPasswordChange}
+          />
+        ) : <form onSubmit={handleSubmit}>
           <VStack gap={4} align="stretch">
             {!mfaChallenge ? (
               <>
@@ -124,6 +151,7 @@ export const LoginPage: React.FC = () => {
                   <Input
                     type="text"
                     required
+                    disabled={isLoading}
                     value={userId}
                     onChange={(e) => setUserId(e.target.value)}
                     placeholder="admin@ipnx.example"
@@ -146,6 +174,7 @@ export const LoginPage: React.FC = () => {
                     <Input
                       type={showPassword ? 'text' : 'password'}
                       required
+                      disabled={isLoading}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••••••"
@@ -249,7 +278,7 @@ export const LoginPage: React.FC = () => {
               )}
             </Button>
           </VStack>
-        </form>
+        </form>}
       </Box>
     </VStack>
   </Flex>
