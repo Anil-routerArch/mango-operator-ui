@@ -134,10 +134,32 @@ export const useSuspendUser = () => {
       const { data } = await axiosSec.put(`user/${id}`, { suspended });
       return data;
     },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['users'] });
-      queryClient.invalidateQueries({ queryKey: ['users', variables.id] });
-      queryClient.invalidateQueries({ queryKey: ['policyOverview'] });
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['users'] }),
+      queryClient.invalidateQueries({ queryKey: ['policyOverview'] }),
+    ]),
+  });
+};
+
+const userSecurityActionParams = {
+  'verify-email': 'email_verification',
+  'reset-mfa': 'resetMFA',
+  'reset-password': 'forgotPassword',
+} as const;
+
+export type UserSecurityAction = keyof typeof userSecurityActionParams;
+
+export const useUserSecurityAction = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: UserSecurityAction }) => {
+      await axiosSec.put(`user/${id}`, {}, { params: { [userSecurityActionParams[action]]: true } });
+    },
+    onSuccess: (_, { action }) => {
+      if (action !== 'reset-password') {
+        return queryClient.invalidateQueries({ queryKey: ['users'] });
+      }
     },
   });
 };
