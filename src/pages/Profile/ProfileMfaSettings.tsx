@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Box, Button, Dialog, Field, Flex, HStack, IconButton, Image, Input, Portal, Stack, StackSeparator, Text } from '@chakra-ui/react';
+import parsePhoneNumber, { AsYouType } from 'libphonenumber-js';
 import { getApiErrorMessage } from '@/api/errors';
 import {
   sendPhoneVerificationCode,
@@ -39,6 +40,8 @@ function MfaDialog({ action, user, onClose, onSaved }: {
   const methodLabel = methods.find(({ id }) => id === action)?.label;
   const current = user.userTypeProprietaryInfo?.mfa;
   const switching = current?.enabled === true && current.method !== action && action !== 'disable';
+  const parsedPhone = action === 'sms' && step === 'start' ? parsePhoneNumber(phone, { extract: false }) : undefined;
+  const validPhone = parsedPhone?.isValid() ? parsedPhone.number : undefined;
 
   useEffect(() => {
     if (qrUrl) return () => URL.revokeObjectURL(qrUrl);
@@ -84,14 +87,12 @@ function MfaDialog({ action, user, onClose, onSaved }: {
         return;
       }
       if (step === 'start' && action === 'sms') {
-        const normalized = phone.trim().replace(/[\s().-]/g, '');
-        const number = normalized.startsWith('+') ? normalized : `+${normalized}`;
-        if (!/^\+[1-9]\d{6,14}$/.test(number)) {
+        if (!validPhone) {
           setError('Enter a phone number with its international country code.');
           return;
         }
-        await sendPhoneVerificationCode(number);
-        setPhone(number);
+        await sendPhoneVerificationCode(validPhone);
+        setPhone(validPhone);
         setStep('verify');
         return;
       }
@@ -138,11 +139,17 @@ function MfaDialog({ action, user, onClose, onSaved }: {
     buttonLabel = 'Show QR code';
   } else if (step === 'start') {
     content = (
-      <Field.Root required>
+      <Field.Root required invalid={phone.length > 1 && !validPhone}>
         <Field.Label {...profileStyles.label}>Phone number</Field.Label>
         <Input {...profileStyles.field} value={phone} type="tel" autoComplete="tel"
-          disabled={isPending} onChange={(event) => setPhone(event.target.value)} />
+          disabled={isPending} onChange={(event) => {
+            const value = event.target.value.trimStart();
+            const international = value && !value.startsWith('+') ? `+${value}` : value;
+            setPhone(new AsYouType().input(international));
+            setError('');
+          }} />
         <Field.HelperText>Include the international country code.</Field.HelperText>
+        <Field.ErrorText>Enter a valid international phone number.</Field.ErrorText>
       </Field.Root>
     );
     buttonLabel = 'Send code';
@@ -214,7 +221,7 @@ function MfaDialog({ action, user, onClose, onSaved }: {
               <Dialog.Footer>
                 <Button {...profileStyles.action} type="button" disabled={isPending} onClick={onClose}>Cancel</Button>
                 <Button {...(action === 'disable' ? { colorPalette: 'red' } : profileStyles.primary)}
-                  type="submit" loading={isPending}>
+                  type="submit" loading={isPending} disabled={action === 'sms' && step === 'start' && !validPhone}>
                   {buttonLabel}
                 </Button>
               </Dialog.Footer>

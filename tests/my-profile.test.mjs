@@ -253,3 +253,18 @@ test('SMS verification rejects an OWSEC error so the caller can retry without sa
   await assert.rejects(mfa.verifyPhoneCode('+12025550123', '000123'), /could not be validated/);
   assert.deepEqual(methods, ['post']);
 });
+
+test('OWSEC SMS errors show the service description when details contain only the HTTP method', () => {
+  const { getApiErrorMessage } = createSourceLoader()('api/errors');
+  const error = new AxiosError('Bad request', AxiosError.ERR_BAD_REQUEST, undefined, null, {
+    status: 400,
+    data: {
+      ErrorCode: 400,
+      ErrorDescription: '1084: SMS is not enabled in the security service.',
+      ErrorDetails: 'POST',
+    },
+  });
+  assert.equal(getApiErrorMessage(error), 'SMS is not enabled in the security service.');
+  error.response.data.ErrorDetails = 'SMS provider unavailable.';
+  assert.equal(getApiErrorMessage(error), 'SMS provider unavailable.');
+});
