@@ -61,9 +61,20 @@ test('forced password change stays open on policy rejection and can proceed to M
   assert.equal(state().loginRequirement, 'password-change');
   assert.equal(state().isAuthenticated, false);
 
-  respond = () => rejected(5, 'Password is invalid');
+  respond = () => ({
+    status: 403,
+    data: { ErrorCode: 3, ErrorDetails: 'POST', ErrorDescription: '3: Password already used.' },
+  });
   assert.equal(await state().login(replacement, false), false);
-  assert.equal(state().error, 'Password is invalid');
+  assert.equal(state().error, 'Password already used.');
+  assert.equal(state().loginRequirement, 'password-change');
+
+  respond = () => ({
+    status: 403,
+    data: { ErrorCode: 5, ErrorDetails: 'Password policy rejected the replacement.', ErrorDescription: '5: Password is invalid' },
+  });
+  assert.equal(await state().login(replacement, false), false);
+  assert.equal(state().error, 'Password policy rejected the replacement.');
   assert.equal(state().loginRequirement, 'password-change');
 
   respond = (url, body) => {
@@ -87,6 +98,16 @@ test('forced password change stays open on policy rejection and can proceed to M
   assert.equal(state().isAuthenticated, true);
   assert.equal(sessionStorage.getItem('access_token'), 'test-token');
   assert.equal(localStorage.getItem('access_token'), null);
+});
+
+test('ordinary login keeps its existing error formatting for method-only details', async () => {
+  respond = () => ({
+    status: 403,
+    data: { ErrorCode: 2, ErrorDetails: 'POST', ErrorDescription: '2: Invalid credentials.' },
+  });
+  assert.equal(await state().login(credentials), false);
+  assert.equal(state().error, 'Access denied');
+  assert.equal(state().loginRequirement, null);
 });
 
 test('pending email verification is distinct from an invalid password', async () => {

@@ -7,6 +7,7 @@ import {
   getApiErrorMessage,
   teardownSessionAndReload,
   clearAuthenticatedQueryCache,
+  type OpenWiFiErrorResponse,
 } from '@/api';
 import type { User, LoginCredentials, LoginApiResponse, LoginRequirement } from '@/types/auth';
 import { clearPropertyAssociationRecovery } from './propertyAssociationRecoveryStore';
@@ -32,6 +33,18 @@ function getLoginRequirement(error: unknown): LoginRequirement | null {
     return 'email-verification';
   }
   return null;
+}
+
+function getPasswordChangeRejection(error: unknown): string | undefined {
+  if (!isAxiosError<OpenWiFiErrorResponse>(error)) return undefined;
+
+  const { ErrorDetails, ErrorDescription } = error.response?.data ?? {};
+  // OWSEC can put the HTTP method in the details field for this POST.
+  if (typeof ErrorDetails !== 'string' || ErrorDetails.trim().toUpperCase() !== 'POST' ||
+      typeof ErrorDescription !== 'string') {
+    return undefined;
+  }
+  return ErrorDescription.replace(/^\s*\d+\s*:\s*/, '').trim() || undefined;
 }
 
 export interface AuthState {
@@ -232,7 +245,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       clearAuthenticatedQueryCache();
 
       const requirement = awaitingLoginResponse ? getLoginRequirement(err) : null;
-      const message = requirement ? null : getApiErrorMessage(err, 'Invalid credentials. Please try again.');
+      const passwordChangeRejection = awaitingLoginResponse && credentials.newPassword
+        ? getPasswordChangeRejection(err)
+        : undefined;
+      const message = requirement
+        ? null
+        : passwordChangeRejection ?? getApiErrorMessage(err, 'Invalid credentials. Please try again.');
       set({
         token: null,
         user: null,
