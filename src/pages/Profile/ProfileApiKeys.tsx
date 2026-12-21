@@ -4,7 +4,7 @@ import {
 } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import {
-  createOwnApiKey, getOwnApiKeyValue, revokeOwnApiKey, updateOwnApiKey, useProfileApiKeys, type ProfileApiKey,
+  createOwnApiKey, listOwnApiKeys, revokeOwnApiKey, updateOwnApiKey, type ProfileApiKey,
 } from '@/api/profileApiKeys';
 import { Icon, type IconName } from '@/components/icons/Icon';
 import { toaster } from '@/components/ui/toaster';
@@ -42,26 +42,11 @@ async function copyKey(value: string) {
   toaster.success({ title: 'API key copied.' });
 }
 
-function ApiKeyValue({ action }: { action: Extract<KeyAction, { type: 'created' }> | { type: 'view'; key: ProfileApiKey } }) {
-  const keyId = action.type === 'view' ? action.key.id : undefined;
-  const [value, setValue] = useState(action.type === 'created' ? action.value : '');
+function ApiKeyValue({ value }: { value?: string }) {
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (!keyId) return;
-    const controller = new AbortController();
-    void getOwnApiKeyValue(keyId, controller.signal)
-      .then((secret) => { if (!controller.signal.aborted) setValue(secret); })
-      .catch((err) => {
-        if (!controller.signal.aborted) setError(getApiErrorMessage(err, 'Could not load the API key.'));
-      });
-    return () => controller.abort();
-  }, [keyId]);
-
   if (!value) {
-    return error
-      ? <Text role="alert" color={themeColors.status.error.text}>{error}</Text>
-      : <HStack role="status"><Spinner size="sm" /> <Text>Loading API key…</Text></HStack>;
+    return <Text role="alert" color={themeColors.status.error.text}>OWSEC did not return this API key’s value.</Text>;
   }
 
   return (
@@ -79,11 +64,12 @@ function ApiKeyValue({ action }: { action: Extract<KeyAction, { type: 'created' 
   );
 }
 
-function ApiKeyDialog({ action, keys, onClose, onCreated }: {
+function ApiKeyDialog({ action, keys, onClose, onCreated, onChanged }: {
   action: KeyAction;
   keys: ProfileApiKey[];
   onClose: () => void;
   onCreated: (name: string, value?: string) => void;
+  onChanged: () => void;
 }) {
   const [expiresIn, setExpiresIn] = useState('30');
   const [isSaving, setIsSaving] = useState(false);
@@ -134,11 +120,11 @@ function ApiKeyDialog({ action, keys, onClose, onCreated }: {
       } else if (type === 'edit') {
         await updateOwnApiKey(action.key.id, description);
         toaster.success({ title: 'API key description updated.' });
-        onClose();
+        onChanged();
       } else if (type === 'revoke') {
         await revokeOwnApiKey(action.key.id);
         toaster.success({ title: 'API key revoked.' });
-        onClose();
+        onChanged();
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Could not complete the API key action.'));
@@ -150,7 +136,8 @@ function ApiKeyDialog({ action, keys, onClose, onCreated }: {
   let content: ReactNode;
   if (type === 'view' || type === 'created') {
     const name = type === 'view' ? action.key.name : action.name;
-    content = <Stack gap={3}><Text fontWeight="600">{name}</Text><ApiKeyValue action={action} /></Stack>;
+    const value = type === 'view' ? action.key.apiKey : action.value;
+    content = <Stack gap={3}><Text fontWeight="600">{name}</Text><ApiKeyValue value={value} /></Stack>;
   } else if (type === 'revoke') {
     content = <Dialog.Description>Revoke {action.key.name}? Requests using this key will lose access.</Dialog.Description>;
   } else {
@@ -223,23 +210,29 @@ function ApiKeyDialog({ action, keys, onClose, onCreated }: {
   );
 }
 
-export function ProfileApiKeys({ userId }: { userId: string }) {
-  const { data, isPending, isFetching, isError, error, refetch } = useProfileApiKeys(userId);
+export function ProfileApiKeys() {
+  // Keep keys available for clipboard actions only while this section is mounted.
+  const [result, setResult] = useState<{ data: ProfileApiKey[] } | { error: string }>();
+  const [revision, setRevision] = useState(0);
   const [action, setAction] = useState<KeyAction | null>(null);
-  const [copying, setCopying] = useState(false);
+  const data = result && 'data' in result ? result.data : undefined;
+  const error = result && 'error' in result ? result.error : undefined;
   const keys = [...(data ?? [])].sort((a, b) => a.expiresOn - b.expiresOn);
   const atLimit = keys.length >= keyLimit;
 
-  const copyExistingKey = async (keyId: string) => {
-    setCopying(true);
-    try {
-      const value = await getOwnApiKeyValue(keyId);
-      await copyKey(value);
-    } catch (err) {
-      toaster.error({ title: getApiErrorMessage(err, 'Could not copy the API key.') });
-    } finally {
-      setCopying(false);
-    }
+  useEffect(() => {
+    const controller = new AbortController();
+    void listOwnApiKeys(controller.signal)
+      .then((data) => { if (!controller.signal.aborted) setResult({ data }); })
+      .catch((err) => {
+        if (!controller.signal.aborted) setResult({ error: getApiErrorMessage(err, 'Could not load API keys.') });
+      });
+    return () => controller.abort();
+  }, [revision]);
+
+  const refresh = () => {
+    setResult(undefined);
+    setRevision((current) => current + 1);
   };
 
   return (
@@ -247,14 +240,14 @@ export function ProfileApiKeys({ userId }: { userId: string }) {
       title={data ? `API keys (${keys.length})` : 'API keys'}
       action={(
         <HStack>
-          <KeyActionButton label="Create API key" icon="plus" disabled={isFetching || isError || atLimit}
+          <KeyActionButton label="Create API key" icon="plus" disabled={!data || atLimit}
             onClick={() => setAction({ type: 'create' })} />
-          <KeyActionButton label="Refresh API keys" icon="refresh" disabled={isFetching} onClick={() => void refetch()} />
+          <KeyActionButton label="Refresh API keys" icon="refresh" disabled={!result} onClick={refresh} />
         </HStack>
       )}
     >
-      {isPending && <HStack role="status"><Spinner size="sm" /> <Text>Loading API keys…</Text></HStack>}
-      {isError && <Text role="alert" color={themeColors.status.error.text}>{getApiErrorMessage(error, 'Could not load API keys.')}</Text>}
+      {!result && <HStack role="status"><Spinner size="sm" /> <Text>Loading API keys…</Text></HStack>}
+      {error && <Text role="alert" color={themeColors.status.error.text}>{error}</Text>}
       {atLimit && <Text mb={3} color={themeColors.text.secondary} fontSize="sm">This account has the maximum of {keyLimit} API keys.</Text>}
       {data && (keys.length === 0 ? (
         <Text fontSize="sm" color={themeColors.text.muted}>No API keys found.</Text>
@@ -281,7 +274,11 @@ export function ProfileApiKeys({ userId }: { userId: string }) {
                     <HStack>
                       <KeyActionButton label={`Edit description for ${key.name}`} icon="edit" onClick={() => setAction({ type: 'edit', key })} />
                       <KeyActionButton label={`View API key ${key.name}`} icon="eye" onClick={() => setAction({ type: 'view', key })} />
-                      <KeyActionButton label={`Copy API key ${key.name}`} icon="copy" disabled={copying} onClick={() => void copyExistingKey(key.id)} />
+                      <KeyActionButton label={`Copy API key ${key.name}`} icon="copy" disabled={!key.apiKey} onClick={() => {
+                        if (key.apiKey) {
+                          void copyKey(key.apiKey).catch(() => toaster.error({ title: 'Clipboard access is unavailable.' }));
+                        }
+                      }} />
                       <KeyActionButton label={`Revoke API key ${key.name}`} icon="trash" onClick={() => setAction({ type: 'revoke', key })} />
                     </HStack>
                   </Table.Cell>
@@ -293,7 +290,15 @@ export function ProfileApiKeys({ userId }: { userId: string }) {
       ))}
       {action && (
         <ApiKeyDialog key={action.type} action={action} keys={keys} onClose={() => setAction(null)}
-          onCreated={(name, value) => setAction(value ? { type: 'created', name, value } : null)} />
+          onCreated={(name, value) => {
+            setAction(value ? { type: 'created', name, value } : null);
+            refresh();
+          }}
+          onChanged={() => {
+            setAction(null);
+            refresh();
+          }}
+        />
       )}
     </ProfileSection>
   );

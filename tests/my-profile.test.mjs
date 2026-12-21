@@ -9,10 +9,7 @@ function setup(t, role) {
     globalThis[key] = { getItem: () => null };
     t.after(() => { delete globalThis[key]; });
   }
-  const load = createSourceLoader({
-    runtimeEnv: { VITE_UCENTRALSEC_URL: 'https://owsec.example.test' },
-    moduleOverrides: { '@tanstack/react-query': { useQuery: (options) => options } },
-  });
+  const load = createSourceLoader({ runtimeEnv: { VITE_UCENTRALSEC_URL: 'https://owsec.example.test' } });
   const { axiosSec, setApiToken } = load('api/client');
   const { queryClient } = load('api/queryClient');
   const { useAuthStore } = load('stores/authStore');
@@ -139,8 +136,8 @@ test('profile notes are appended to the signed-in account and refreshed with the
   assert.deepEqual(useAuthStore.getState().user.notes, notes);
 });
 
-test('API key listing caches only metadata and requests a credential when the user views or copies it', async (t) => {
-  const { axiosSec, queryClient, keys } = setup(t, 'csr');
+test('API key listing returns the signed-in user’s keys and values without caching them', async (t) => {
+  const { axiosSec, queryClient, keys, useAuthStore } = setup(t, 'csr');
   const entry = {
     id: 'test-key', userUuid: 'signed-in', name: 'deploy', description: 'Deployment key',
     expiresOn: 1900000000, lastUse: 0, apiKey: 'fixture-secret', salt: 'fixture-salt',
@@ -152,23 +149,21 @@ test('API key listing caches only metadata and requests a credential when the us
     assert.equal(config.url, 'apiKey/signed-in');
     return { config, status: 200, data: { apiKeys: [entry, { ...entry, userUuid: 'other-user' }] } };
   };
-  const options = keys.useProfileApiKeys('signed-in');
-  await queryClient.fetchQuery(options);
-  assert.deepEqual(queryClient.getQueryData(options.queryKey), [{
+  const result = await keys.listOwnApiKeys();
+  assert.deepEqual(result, [{
     id: entry.id, name: entry.name, description: entry.description, expiresOn: entry.expiresOn, lastUse: 0,
+    apiKey: entry.apiKey,
   }]);
-  assert.equal(await keys.getOwnApiKeyValue(entry.id), entry.apiKey);
-  assert.equal(requests, 2);
-  await assert.rejects(queryClient.fetchQuery(keys.useProfileApiKeys('other-user')), /session changed/);
-  assert.equal(requests, 2);
+  assert.deepEqual(queryClient.getQueryCache().getAll(), []);
+  useAuthStore.setState({ isAuthenticated: false });
+  await assert.rejects(keys.listOwnApiKeys(), /Sign in again/);
+  assert.equal(requests, 1);
 });
 
 test('API key create, description update, and revoke match the OWSEC contract', async (t) => {
-  const { axiosSec, queryClient, keys } = setup(t, 'admin');
+  const { axiosSec, keys } = setup(t, 'admin');
   const calls = [];
   const expiresOn = 1900000000;
-  const queryKey = keys.useProfileApiKeys('signed-in').queryKey;
-  queryClient.setQueryData(queryKey, []);
   axiosSec.defaults.adapter = async (config) => {
     assert.equal(config.url, 'apiKey/signed-in');
     calls.push([config.method, config.params, config.data && JSON.parse(config.data)]);
@@ -176,8 +171,6 @@ test('API key create, description update, and revoke match the OWSEC contract', 
   };
   const created = await keys.createOwnApiKey({ name: 'Deploy', description: '', expiresOn, userUuid: 'other-user' });
   assert.deepEqual(created, { name: 'deploy', value: 'fixture-secret' });
-  assert.deepEqual(queryClient.getQueryData(queryKey), []);
-  assert.equal(queryClient.getQueryState(queryKey).isInvalidated, true);
   await keys.updateOwnApiKey('test-key', 'New description');
   await keys.revokeOwnApiKey('test-key');
   assert.deepEqual(calls, [

@@ -190,7 +190,7 @@ function ProfileDetails({ user }: { user: User }) {
             </ProfileSection>
           </Stack>
         </Grid>
-        <ProfileApiKeys userId={user.id} />
+        <ProfileApiKeys />
       </Stack>
       {dialog === 'picture' && <ProfilePictureDialog user={user} onClose={() => setDialog(null)} onSaved={reportSaved} />}
       {dialog === 'password' && <ChangePasswordDialog onClose={() => setDialog(null)} onSaved={reportSaved} />}
