@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Button, Field, Input, Text, VStack } from '@chakra-ui/react';
+import { Box, Button, Field, Input, Link, VStack } from '@chakra-ui/react';
 import {
   getPasswordRequirementsDescription,
   testPasswordPattern,
   useApiRequirements,
 } from '@/api/users';
+import { themeColors } from '@/theme';
+import { loginStyles } from './loginStyles';
 
 interface RequiredPasswordChangeFormProps {
   isSubmitting: boolean;
@@ -43,8 +45,9 @@ export function RequiredPasswordChangeForm({
     <form onSubmit={handleSubmit}>
       <VStack gap={4} align="stretch">
         <Field.Root required>
-          <Field.Label>New password</Field.Label>
+          <Field.Label {...loginStyles.label}>New password</Field.Label>
           <Input
+            {...loginStyles.input}
             type="password"
             autoComplete="new-password"
             autoFocus
@@ -55,15 +58,24 @@ export function RequiredPasswordChangeForm({
               setError(null);
             }}
           />
-          <Field.HelperText>
+          <Field.HelperText color={themeColors.text.secondary} fontSize="12px">
             {isLoading ? 'Loading password policy…' : getPasswordRequirementsDescription(passwordPattern)}
             {' · '}
-            <a href={passwordPolicyLink} target="_blank" rel="noopener noreferrer">Password policy</a>
+            <Link
+              href={passwordPolicyLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              color={themeColors.text.link}
+              textDecoration="underline"
+            >
+              Password policy
+            </Link>
           </Field.HelperText>
         </Field.Root>
         <Field.Root required>
-          <Field.Label>Confirm new password</Field.Label>
+          <Field.Label {...loginStyles.label}>Confirm new password</Field.Label>
           <Input
+            {...loginStyles.input}
             type="password"
             autoComplete="new-password"
             value={confirmation}
@@ -74,11 +86,29 @@ export function RequiredPasswordChangeForm({
             }}
           />
         </Field.Root>
-        {error && <Text role="alert" color="fg.error" fontSize="sm">{error}</Text>}
-        <Button type="submit" loading={isSubmitting} disabled={isLoading || isSubmitting}>
+        {error && <Box role="alert" {...loginStyles.error}>{error}</Box>}
+        <Button
+          type="submit"
+          {...loginStyles.primaryButton}
+          loading={isSubmitting}
+          loadingText="Changing password…"
+          disabled={isLoading || isSubmitting}
+          mt={3}
+        >
           Change password
         </Button>
-        <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onCancel}>
+        <Button
+          type="button"
+          variant="outline"
+          borderColor={themeColors.input.cancelBorder}
+          bg={themeColors.input.cancelBg}
+          _hover={{ bg: themeColors.canvas.bg }}
+          color={themeColors.text.secondary}
+          borderRadius="4px"
+          fontSize="14px"
+          disabled={isSubmitting}
+          onClick={onCancel}
+        >
           Back to sign in
         </Button>
       </VStack>
