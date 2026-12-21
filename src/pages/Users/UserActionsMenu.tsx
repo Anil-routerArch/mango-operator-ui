@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Button, Dialog, Menu, Portal } from '@chakra-ui/react';
+import { Button, Dialog, IconButton, Menu, Portal } from '@chakra-ui/react';
 import { useSuspendUser, useUserSecurityAction, type UserSecurityAction } from '@/api/users';
 import { getApiErrorMessage } from '@/api/errors';
 import { Icon } from '@/components/icons/Icon';
@@ -73,9 +73,16 @@ export function UserActionsMenu({ user }: { user: User }) {
     <>
       <Menu.Root positioning={{ placement: 'bottom-end' }}>
         <Menu.Trigger asChild>
-          <Button ref={triggerRef} variant="outline" size="xs" disabled={isPending}>
-            Actions <Icon name="chevronDown" size={14} />
-          </Button>
+          <IconButton
+            ref={triggerRef}
+            aria-label="User actions"
+            title="User actions"
+            variant="outline"
+            size="xs"
+            disabled={isPending}
+          >
+            <Icon name="wrench" size={16} />
+          </IconButton>
         </Menu.Trigger>
         <Portal>
           <Menu.Positioner>
