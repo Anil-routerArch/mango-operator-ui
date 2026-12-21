@@ -16,6 +16,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { themeColors } from '@/theme';
 import logoDark from '@/assets/logo-dark.png';
 import { RequiredPasswordChangeForm } from './RequiredPasswordChangeForm';
+import { loginStyles } from './loginStyles';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -118,17 +119,7 @@ export const LoginPage: React.FC = () => {
 
         {/* Error Notification */}
         {notice && (
-          <Box
-            role="alert"
-            bg={themeColors.status.error.bg}
-            color={themeColors.status.error.text}
-            border="1px solid"
-            borderColor={themeColors.status.error.border}
-            borderRadius="4px"
-            p={3}
-            mb={5}
-            fontSize="12px"
-          >
+          <Box role="alert" {...loginStyles.error} mb={5}>
             {notice}
           </Box>
         )}
@@ -145,7 +136,7 @@ export const LoginPage: React.FC = () => {
             {!mfaChallenge ? (
               <>
                 <Box>
-                  <Text fontSize="12px" fontWeight="600" color={themeColors.text.primary} mb={1}>
+                  <Text {...loginStyles.label} mb={1}>
                     Username or Email
                   </Text>
                   <Input
@@ -155,19 +146,12 @@ export const LoginPage: React.FC = () => {
                     value={userId}
                     onChange={(e) => setUserId(e.target.value)}
                     placeholder="admin@ipnx.example"
-                    border="1px solid"
-                    borderColor={themeColors.input.border}
-                    borderRadius="4px"
-                    bg={themeColors.input.bg}
-                    fontSize="13px"
-                    px={3}
-                    py={2}
-                    _focus={{ borderColor: themeColors.input.focusOutline }}
+                    {...loginStyles.input}
                   />
                 </Box>
 
                 <Box>
-                  <Text fontSize="12px" fontWeight="600" color={themeColors.text.primary} mb={1}>
+                  <Text {...loginStyles.label} mb={1}>
                     Password
                   </Text>
                   <Flex>
@@ -178,18 +162,12 @@ export const LoginPage: React.FC = () => {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••••••"
-                      border="1px solid"
+                      {...loginStyles.input}
                       borderRight="0"
-                      borderColor={themeColors.input.border}
                       borderTopLeftRadius="4px"
                       borderBottomLeftRadius="4px"
                       borderTopRightRadius="0"
                       borderBottomRightRadius="0"
-                      bg={themeColors.input.bg}
-                      fontSize="13px"
-                      px={3}
-                      py={2}
-                      _focus={{ borderColor: themeColors.input.focusOutline }}
                     />
                     <Button
                       type="button"
@@ -255,14 +233,7 @@ export const LoginPage: React.FC = () => {
             <Button
               type="submit"
               disabled={isLoading}
-              bg={themeColors.brand.primary}
-              _hover={{ bg: themeColors.brand.primaryHover }}
-              _active={{ bg: themeColors.brand.primaryActive }}
-              color="#ffffff"
-              borderRadius="4px"
-              fontWeight="600"
-              fontSize="14px"
-              h="40px"
+              {...loginStyles.primaryButton}
               mt={3}
               cursor={isLoading ? 'not-allowed' : 'pointer'}
             >
