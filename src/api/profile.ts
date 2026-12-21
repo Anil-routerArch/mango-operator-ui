@@ -16,7 +16,7 @@ export async function addOwnProfileNote(note: string) {
   return refreshProfile(session);
 }
 
-async function refreshProfile(session: ReturnType<typeof getProfileSession>, avatarChanged = false) {
+export async function refreshProfile(session: ReturnType<typeof getProfileSession>, avatarChanged = false) {
   const current = useAuthStore.getState();
   if (current.token !== session.token || current.user?.id !== session.id) return null;
 

@@ -20,7 +20,7 @@ function setup(t, role) {
   t.after(() => queryClient.clear());
   return {
     axiosSec, queryClient, session, user, useAuthStore,
-    profile: load('api/profile'), keys: load('api/profileApiKeys'),
+    profile: load('api/profile'), keys: load('api/profileApiKeys'), mfa: load('api/profileMfa'),
   };
 }
 
@@ -178,4 +178,78 @@ test('API key create, description update, and revoke match the OWSEC contract', 
     ['put', { keyUuid: 'test-key' }, { id: 'test-key', userUuid: 'signed-in', description: 'New description' }],
     ['delete', { keyUuid: 'test-key' }, undefined],
   ]);
+});
+
+test('authenticator setup reads OWSEC’s QR and follows its verification stages before enabling MFA', async (t) => {
+  const { axiosSec, mfa, user, useAuthStore } = setup(t, 'csr');
+  const requests = [];
+  const config = { enabled: true, method: 'authenticator' };
+  axiosSec.defaults.adapter = async (request) => {
+    requests.push([request.method, request.url, request.params]);
+    const { url, method, params } = request;
+    let data;
+    if (url === 'totp' && method === 'get') {
+      assert.equal(request.responseType, 'blob');
+      data = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], { type: 'image/svg+xml' });
+    } else if (url === 'totp') {
+      assert.deepEqual(JSON.parse(request.data), {});
+      data = params.index === 1 ? { nextIndex: 2, moreCodes: true } : { nextIndex: 2, moreCodes: false };
+    } else if (method === 'put') {
+      assert.deepEqual(JSON.parse(request.data), { userTypeProprietaryInfo: { mfa: config } });
+      data = {};
+    } else {
+      data = { ...user, userTypeProprietaryInfo: { mfa: config, authenticatorSecret: 'test-only-secret' } };
+    }
+    return { config: request, status: 200, data };
+  };
+  assert.equal((await mfa.startAuthenticatorEnrollment()).type, 'image/svg+xml');
+  assert.deepEqual(await mfa.verifyAuthenticatorCode(1, '012345'), { nextIndex: 2, moreCodes: true });
+  assert.deepEqual(await mfa.verifyAuthenticatorCode(2, '654321'), { nextIndex: 2, moreCodes: false });
+  const updated = await mfa.updateOwnMfa({ method: 'authenticator' });
+  assert.deepEqual(requests, [
+    ['get', 'totp', { reset: true }],
+    ['put', 'totp', { index: 1, value: '012345' }],
+    ['put', 'totp', { index: 2, value: '654321' }],
+    ['put', 'user/signed-in', undefined],
+    ['get', 'oauth2?me=true', undefined],
+  ]);
+  assert.deepEqual(updated.userTypeProprietaryInfo.mfa, config);
+  assert.equal(useAuthStore.getState().user.userTypeProprietaryInfo.authenticatorSecret, undefined);
+});
+
+test('SMS verification sends and checks the phone code, then SMS, email and deactivation send only MFA fields', async (t) => {
+  const { axiosSec, mfa, user } = setup(t, 'admin');
+  const requests = [];
+  const phone = '+12025550123';
+  axiosSec.defaults.adapter = async (request) => {
+    requests.push([request.method, request.url, request.params, request.data && JSON.parse(request.data)]);
+    return { config: request, status: 200, data: user };
+  };
+  await mfa.sendPhoneVerificationCode(phone);
+  await mfa.verifyPhoneCode(phone, '000123');
+  await mfa.updateOwnMfa({ method: 'sms', phone });
+  await mfa.updateOwnMfa({ method: 'email' });
+  await mfa.updateOwnMfa({ method: '' });
+  assert.deepEqual(requests.filter(([method]) => method !== 'get'), [
+    ['post', 'sms', { validateNumber: true }, { to: phone }],
+    ['post', 'sms', { completeValidation: true, validationCode: '000123' }, { to: phone }],
+    ['put', 'user/signed-in', undefined, {
+      userTypeProprietaryInfo: { mfa: { enabled: true, method: 'sms' }, mobiles: [{ number: phone }] },
+    }],
+    ['put', 'user/signed-in', undefined, { userTypeProprietaryInfo: { mfa: { enabled: true, method: 'email' } } }],
+    ['put', 'user/signed-in', undefined, { userTypeProprietaryInfo: { mfa: { enabled: false, method: '' } } }],
+  ]);
+});
+
+test('SMS verification rejects an OWSEC error so the caller can retry without saving MFA', async (t) => {
+  const { axiosSec, mfa } = setup(t, 'csr');
+  const methods = [];
+  axiosSec.defaults.adapter = async (request) => {
+    methods.push(request.method);
+    throw new AxiosError('Code and number could not be validated', AxiosError.ERR_BAD_REQUEST, request, null, {
+      status: 400, data: { ErrorCode: 1057 }, config: request,
+    });
+  };
+  await assert.rejects(mfa.verifyPhoneCode('+12025550123', '000123'), /could not be validated/);
+  assert.deepEqual(methods, ['post']);
 });

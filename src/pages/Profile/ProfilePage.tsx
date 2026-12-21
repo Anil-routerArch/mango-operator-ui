@@ -16,6 +16,7 @@ import { ProfilePictureDialog } from './ProfilePictureDialog';
 import { ProfileSection } from './ProfileSection';
 import { ProfileNotes } from './ProfileNotes';
 import { ProfileApiKeys } from './ProfileApiKeys';
+import { ProfileMfaSettings } from './ProfileMfaSettings';
 import { formatProfileDate } from './formatProfileDate';
 import { profileStyles } from './profileStyles';
 
@@ -135,12 +136,6 @@ function ProfileDetails({ user }: { user: User }) {
     ? <StatusBadge label="Pending verification" tone="pending" />
     : user.validated === true ? <StatusBadge label="Verified" tone="active" />
       : user.validated === false ? <StatusBadge label="Unverified" tone="suspended" /> : undefined;
-  const mfa = user.userTypeProprietaryInfo?.mfa;
-  const mfaStatus = mfa?.enabled === true ? <StatusBadge label="Enabled" tone="active" />
-    : mfa?.enabled === false ? <StatusBadge label="Disabled" tone="suspended" /> : undefined;
-  const mfaMethods = { authenticator: 'Authenticator app', email: 'Email', sms: 'SMS' };
-  const method = mfa?.method ? mfaMethods[mfa.method] : undefined;
-
   return (
     <>
       <Stack gap={5}>
@@ -180,11 +175,8 @@ function ProfileDetails({ user }: { user: User }) {
               </Grid>
             </ProfileSection>
             <ProfileSection title="Account security">
-              <Stack gap={4} align="start">
-                <Stack as="dl" gap={3}>
-                  <Detail label="Multi-factor authentication" value={mfaStatus} />
-                  <Detail label="MFA method" value={method || (mfa?.enabled === false ? 'None' : undefined)} />
-                </Stack>
+              <Stack gap={4} align="start" separator={<StackSeparator borderColor={themeColors.panel.divider} />}>
+                <ProfileMfaSettings user={user} onSaved={reportSaved} />
                 <Button {...profileStyles.action} size="sm" onClick={() => setDialog('password')}>Change password</Button>
               </Stack>
             </ProfileSection>

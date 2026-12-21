@@ -34,6 +34,14 @@ export interface AuthState {
 
 const STORAGE_KEY = 'access_token';
 
+function toSessionUser(user: User): User {
+  const info = user.userTypeProprietaryInfo;
+  if (!info) return user;
+
+  // Keep status and display data in the session, without enrollment credentials.
+  return { ...user, userTypeProprietaryInfo: { mfa: info.mfa, mobiles: info.mobiles } };
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   user: null,
@@ -76,7 +84,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       set({
         token: savedToken,
-        user: profileRes.data,
+        user: toSessionUser(profileRes.data),
         isAuthenticated: true,
         isLoading: false,
         isInitialized: true,
@@ -144,7 +152,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       set({
         token,
-        user: profileRes.data,
+        user: toSessionUser(profileRes.data),
         isAuthenticated: true,
         isLoading: false,
         error: null,
@@ -214,7 +222,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       set({
         token,
-        user: profileRes.data,
+        user: toSessionUser(profileRes.data),
         isAuthenticated: true,
         isLoading: false,
         mfaChallenge: null,
@@ -268,8 +276,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const { data } = await axiosSec.get<User>('oauth2?me=true');
       if (get().token !== token || !data?.id || (user && data.id !== user.id)) return null;
-      set({ user: data });
-      return data;
+      const profile = toSessionUser(data);
+      set({ user: profile });
+      return profile;
     } catch {
       return null;
     }

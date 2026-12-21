@@ -31,7 +31,6 @@ export interface User {
   creationDate?: number;
   modified?: number;
   userTypeProprietaryInfo?: {
-    authenticatorSecret?: string;
     mfa?: UserMfaInfo;
     mobiles?: { number: string }[];
   };
