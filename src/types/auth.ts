@@ -25,6 +25,7 @@ export interface User {
   notes?: UserNote[];
   suspended: boolean;
   validated?: boolean;
+  waitingForEmailCheck?: boolean;
   lastLogin?: number;
   creationDate?: number;
   modified?: number;

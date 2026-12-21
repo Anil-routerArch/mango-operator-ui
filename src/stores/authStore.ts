@@ -262,12 +262,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
    * Refreshes the currently logged in user profile.
    */
   fetchProfile: async () => {
+    const { token, user } = get();
+    if (!token) return null;
+
     try {
       const { data } = await axiosSec.get<User>('oauth2?me=true');
+      if (get().token !== token || !data?.id || (user && data.id !== user.id)) return null;
       set({ user: data });
       return data;
-    } catch (err) {
-      console.warn('Failed to refetch user profile:', err);
+    } catch {
       return null;
     }
   },
