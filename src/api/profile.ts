@@ -2,12 +2,18 @@ import { axiosSec } from './client';
 import { queryClient } from './queryClient';
 import { useAuthStore } from '@/stores/authStore';
 
-function getProfileSession() {
+export function getProfileSession() {
   const { user, token, isAuthenticated } = useAuthStore.getState();
   if (!isAuthenticated || !user?.id || !token) {
     throw new Error('Sign in again to update your profile.');
   }
   return { id: user.id, token };
+}
+
+export async function addOwnProfileNote(note: string) {
+  const session = getProfileSession();
+  await axiosSec.put(`user/${encodeURIComponent(session.id)}`, { notes: [{ note, created: 0 }] });
+  return refreshProfile(session);
 }
 
 async function refreshProfile(session: ReturnType<typeof getProfileSession>, avatarChanged = false) {

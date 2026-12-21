@@ -8,6 +8,7 @@ export type UserRole =
 export interface UserNote {
   created: number;
   note: string;
+  createdBy?: string;
 }
 
 export interface UserMfaInfo {

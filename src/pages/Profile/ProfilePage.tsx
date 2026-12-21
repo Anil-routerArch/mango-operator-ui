@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Box, Button, Field, Flex, Grid, Heading, HStack, IconButton, Input, Spinner, Stack, StackSeparator, Text, Textarea,
+  Box, Button, Field, Flex, Grid, HStack, IconButton, Input, Spinner, Stack, StackSeparator, Text, Textarea,
 } from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import { updateOwnProfile } from '@/api/profile';
@@ -13,34 +13,11 @@ import { themeColors } from '@/theme';
 import type { User } from '@/types/auth';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { ProfilePictureDialog } from './ProfilePictureDialog';
+import { ProfileSection } from './ProfileSection';
+import { ProfileNotes } from './ProfileNotes';
+import { ProfileApiKeys } from './ProfileApiKeys';
+import { formatProfileDate } from './formatProfileDate';
 import { profileStyles } from './profileStyles';
-
-function ProfileSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <Box
-      as="section"
-      minW={0}
-      bg={themeColors.panel.bg}
-      border="1px solid"
-      borderColor={themeColors.panel.border}
-      borderRadius="8px"
-    >
-      <Flex
-        align="center"
-        justify="space-between"
-        gap={3}
-        minH="56px"
-        px={5}
-        borderBottom="1px solid"
-        borderColor={themeColors.panel.divider}
-      >
-        <Heading as="h2" fontSize="15px" fontWeight="700" color={themeColors.panel.header}>{title}</Heading>
-        {action}
-      </Flex>
-      <Box p={5}>{children}</Box>
-    </Box>
-  );
-}
 
 function Detail({ label, value }: { label: string; value?: ReactNode }) {
   return (
@@ -61,12 +38,6 @@ function StatusBadge({ label, tone }: { label: string; tone: keyof typeof themeC
       {label}
     </Box>
   );
-}
-
-function formatDate(timestamp?: number) {
-  if (!timestamp || timestamp <= 0) return undefined;
-  const date = new Date(timestamp * 1000);
-  return Number.isNaN(date.getTime()) ? undefined : date.toLocaleString();
 }
 
 function reportSaved(message: string, refreshed: boolean) {
@@ -195,14 +166,17 @@ function ProfileDetails({ user }: { user: User }) {
           </Flex>
         </ProfileSection>
         <Grid alignItems="start" templateColumns={{ base: 'minmax(0, 1fr)', lg: 'minmax(0, 3fr) minmax(0, 2fr)' }} gap={5}>
-          <PersonalInformation user={user} />
+          <Stack gap={5} minW={0}>
+            <PersonalInformation user={user} />
+            <ProfileNotes user={user} />
+          </Stack>
           <Stack gap={5} minW={0}>
             <ProfileSection title="Account details">
               <Grid as="dl" gap={4} templateColumns={{ base: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }}>
                 <Detail label="Email verification" value={verification} />
                 <Detail label="Account status" value={accountStatus} />
-                <Detail label="Account created" value={formatDate(user.creationDate)} />
-                <Detail label="Last sign-in" value={formatDate(user.lastLogin)} />
+                <Detail label="Account created" value={formatProfileDate(user.creationDate)} />
+                <Detail label="Last sign-in" value={formatProfileDate(user.lastLogin)} />
               </Grid>
             </ProfileSection>
             <ProfileSection title="Account security">
@@ -216,6 +190,7 @@ function ProfileDetails({ user }: { user: User }) {
             </ProfileSection>
           </Stack>
         </Grid>
+        <ProfileApiKeys userId={user.id} />
       </Stack>
       {dialog === 'picture' && <ProfilePictureDialog user={user} onClose={() => setDialog(null)} onSaved={reportSaved} />}
       {dialog === 'password' && <ChangePasswordDialog onClose={() => setDialog(null)} onSaved={reportSaved} />}
