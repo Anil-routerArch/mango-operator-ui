@@ -483,6 +483,8 @@ export interface ApiRequirements {
   accessPolicyLink: string;
   isLoaded: boolean;
   isLoading: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 }
 
 export const DEFAULT_PASSWORD_PATTERN =
@@ -501,7 +503,7 @@ export const useGetRequirements = () => {
 };
 
 export const useApiRequirements = (): ApiRequirements => {
-  const { data: requirements, isLoading, isSuccess } = useGetRequirements();
+  const { data: requirements, isLoading, isFetching, isSuccess, refetch } = useGetRequirements();
 
   return useMemo(() => {
     const secBase = getSecBaseUrl().split('/api/v1')[0];
@@ -527,8 +529,10 @@ export const useApiRequirements = (): ApiRequirements => {
       accessPolicyLink: resolveLink(true, requirements?.accessPolicy),
       isLoaded: isSuccess && requirements !== undefined,
       isLoading,
+      isFetching,
+      refetch,
     };
-  }, [requirements, isLoading, isSuccess]);
+  }, [requirements, isLoading, isFetching, isSuccess, refetch]);
 };
 
 export const testPasswordPattern = (password: string, pattern?: string | null): boolean => {

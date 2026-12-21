@@ -140,3 +140,133 @@ test('MFA completion can require a password change and can recover through a new
   assert.equal(state().loginRequirement, null);
   assert.equal(localStorage.getItem('access_token'), 'test-token');
 });
+
+test('MFA failure code 12 retains the challenge for retry and can be cancelled', async () => {
+  respond = () => ({ data: { uuid: 'challenge', method: 'authenticator' } });
+  assert.equal(await state().login(credentials), false);
+
+  respond = () => ({
+    status: 403,
+    data: { ErrorCode: 12, ErrorDetails: 'POST', ErrorDescription: '12: MFA failure.' },
+  });
+  assert.equal(await state().submitMfa('000000'), false);
+  assert.equal(state().mfaChallenge?.uuid, 'challenge');
+  assert.equal(state().isAuthenticated, false);
+  assert.equal(state().error, 'Access denied');
+
+  respond = (url) => url === 'oauth2?completeMFAChallenge=true'
+    ? { data: { access_token: 'test-token' } }
+    : { data: { id: 'operator' } };
+  assert.equal(await state().submitMfa('123456'), true);
+  assert.equal(state().isAuthenticated, true);
+  assert.equal(state().mfaChallenge, null);
+
+  state().clearError();
+  useAuthStore.setState({ mfaChallenge: { uuid: 'challenge-2', method: 'authenticator' }, error: 'Access denied' });
+  state().clearMfaChallenge();
+  assert.equal(state().mfaChallenge, null);
+  assert.equal(state().error, null);
+});
+
+test('MFA clears the consumed challenge when profile retrieval fails', async () => {
+  respond = () => ({ data: { uuid: 'challenge', method: 'authenticator' } });
+  assert.equal(await state().login(credentials, false), false);
+
+  respond = (url) => url === 'oauth2?completeMFAChallenge=true'
+    ? { data: { access_token: 'test-token' } }
+    : { status: 503, data: { ErrorCode: 503, ErrorDescription: 'Service unavailable' } };
+  assert.equal(await state().submitMfa('123456', false), false);
+  assert.equal(state().mfaChallenge, null);
+  assert.equal(state().isAuthenticated, false);
+  assert.equal(state().token, null);
+  assert.equal(state().error, 'Server error');
+  assert.equal(localStorage.getItem('access_token'), null);
+  assert.equal(sessionStorage.getItem('access_token'), null);
+});
+
+test('MFA clears the challenge when the verification outcome is uncertain', async () => {
+  respond = () => ({ data: { uuid: 'challenge', method: 'authenticator' } });
+  assert.equal(await state().login(credentials), false);
+
+  respond = () => {
+    throw new AxiosError('Network Error', AxiosError.ERR_NETWORK);
+  };
+  assert.equal(await state().submitMfa('123456'), false);
+  assert.equal(state().mfaChallenge, null);
+  assert.equal(state().isAuthenticated, false);
+  assert.equal(state().error, 'Network error');
+
+  respond = () => ({ data: { uuid: 'challenge-2', method: 'authenticator' } });
+  assert.equal(await state().login(credentials), false);
+
+  respond = () => ({ status: 503, data: { ErrorCode: 503, ErrorDescription: 'Service unavailable' } });
+  assert.equal(await state().submitMfa('123456'), false);
+  assert.equal(state().mfaChallenge, null);
+  assert.equal(state().isAuthenticated, false);
+  assert.equal(state().error, 'Server error');
+});
+
+test('password change returns to sign-in on invalid credentials or pending verification', async () => {
+  respond = () => rejected(1, 'Password change required');
+  assert.equal(await state().login(credentials, false), false);
+  assert.equal(state().loginRequirement, 'password-change');
+
+  respond = () => ({
+    status: 403,
+    data: { ErrorCode: 2, ErrorDetails: 'POST', ErrorDescription: '2: Invalid credentials.' },
+  });
+  assert.equal(await state().login(replacement, false), false);
+  assert.equal(state().loginRequirement, null);
+  assert.equal(state().error, 'Invalid credentials.');
+
+  respond = () => rejected(1, 'Password change required');
+  assert.equal(await state().login(credentials, false), false);
+  assert.equal(state().loginRequirement, 'password-change');
+
+  respond = () => rejected(4, 'Username pending verification.');
+  assert.equal(await state().login(replacement, false), false);
+  assert.equal(state().loginRequirement, 'email-verification');
+  assert.equal(state().error, null);
+});
+
+test('password change returns to sign-in with recovery guidance when outcome is uncertain', async () => {
+  const uncertainMessage =
+    'Unable to confirm whether your password was changed. Try signing in with your new password; if that fails, sign in with your previous password.';
+
+  respond = () => rejected(1, 'Password change required');
+  assert.equal(await state().login(credentials, false), false);
+
+  respond = () => {
+    throw new AxiosError('timeout of 10000ms exceeded', AxiosError.ECONNABORTED);
+  };
+  assert.equal(await state().login(replacement, false), false);
+  assert.equal(state().loginRequirement, null);
+  assert.equal(state().error, uncertainMessage);
+
+  respond = () => rejected(1, 'Password change required');
+  assert.equal(await state().login(credentials, false), false);
+
+  respond = () => ({ status: 503, data: { ErrorCode: 503, ErrorDescription: 'Service unavailable' } });
+  assert.equal(await state().login(replacement, false), false);
+  assert.equal(state().loginRequirement, null);
+  assert.equal(state().error, uncertainMessage);
+});
+
+test('password change directs user to new password when profile fetch fails after success', async () => {
+  respond = () => rejected(1, 'Password change required');
+  assert.equal(await state().login(credentials, false), false);
+
+  respond = (url) => url === 'oauth2'
+    ? { data: { access_token: 'test-token' } }
+    : { status: 503, data: { ErrorCode: 503, ErrorDescription: 'Service unavailable' } };
+  assert.equal(await state().login(replacement, false), false);
+  assert.equal(state().loginRequirement, null);
+  assert.equal(state().isAuthenticated, false);
+  assert.equal(state().token, null);
+  assert.equal(localStorage.getItem('access_token'), null);
+  assert.equal(sessionStorage.getItem('access_token'), null);
+  assert.equal(
+    state().error,
+    "Your password was changed, but we couldn't load your profile. Sign in with your new password.",
+  );
+});

@@ -42,6 +42,22 @@ function getPasswordChangeRejection(error: unknown): string | undefined {
   return ErrorDescription.replace(/^\s*\d+\s*:\s*/, '').trim() || undefined;
 }
 
+function shouldRetainPasswordChange(error: unknown): boolean {
+  if (!isAxiosError<OpenWiFiErrorResponse>(error) || error.response?.status !== 403) return false;
+  const code = error.response.data?.ErrorCode;
+  return code === 3 || code === 5;
+}
+
+function isUncertainPasswordChangeError(error: unknown): boolean {
+  if (!isAxiosError(error)) return true;
+  return !error.response || error.response.status >= 500;
+}
+
+function shouldRetainMfaChallenge(error: unknown): boolean {
+  if (!isAxiosError<OpenWiFiErrorResponse>(error) || !error.response) return false;
+  return error.response.status === 403 && error.response.data?.ErrorCode === 12;
+}
+
 export interface AuthState {
   token: string | null;
   user: User | null;
@@ -60,6 +76,7 @@ export interface AuthState {
   fetchProfile: () => Promise<User | null>;
   clearError: () => void;
   clearLoginRequirement: () => void;
+  clearMfaChallenge: () => void;
 
   // Role & Authorization Helpers
   isRoot: () => boolean;
@@ -80,6 +97,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   clearError: () => set({ error: null }),
   clearLoginRequirement: () => set({ error: null, loginRequirement: null }),
+  clearMfaChallenge: () => set({ error: null, mfaChallenge: null }),
 
   /**
    * Bootstraps the user session on application start.
@@ -147,6 +165,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     });
 
     let awaitingLoginResponse = true;
+    let passwordChangeSucceeded = false;
     try {
       const { data } = await axiosSec.post<LoginApiResponse>('oauth2', credentials);
       awaitingLoginResponse = false;
@@ -165,6 +184,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         throw new Error('No access token received from authentication server.');
       }
 
+      passwordChangeSucceeded = Boolean(credentials.newPassword);
       const token = data.access_token;
 
       // Propagate token to Axios instances to fetch profile and endpoints
@@ -204,19 +224,30 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       setApiToken(null);
       clearAuthenticatedQueryCache();
 
+      const isPasswordChange = Boolean(credentials.newPassword);
       const requirement = awaitingLoginResponse ? getLoginRequirement(err) : null;
-      const passwordChangeRejection = awaitingLoginResponse && credentials.newPassword
+      const retainPasswordChange =
+        isPasswordChange && awaitingLoginResponse && !requirement && shouldRetainPasswordChange(err);
+      const passwordChangeRejection = isPasswordChange && awaitingLoginResponse
         ? getPasswordChangeRejection(err)
         : undefined;
-      const message = requirement
-        ? null
-        : passwordChangeRejection ?? getApiErrorMessage(err, 'Invalid credentials. Please try again.');
+      let message: string | null;
+      if (requirement) {
+        message = null;
+      } else if (isPasswordChange && passwordChangeSucceeded) {
+        message = "Your password was changed, but we couldn't load your profile. Sign in with your new password.";
+      } else if (isPasswordChange && isUncertainPasswordChangeError(err)) {
+        message =
+          'Unable to confirm whether your password was changed. Try signing in with your new password; if that fails, sign in with your previous password.';
+      } else {
+        message = passwordChangeRejection ?? getApiErrorMessage(err, 'Invalid credentials. Please try again.');
+      }
       set({
         token: null,
         user: null,
         isLoading: false,
         error: message,
-        loginRequirement: requirement ?? (awaitingLoginResponse ? get().loginRequirement : null),
+        loginRequirement: requirement ?? (retainPasswordChange ? 'password-change' : null),
         isAuthenticated: false,
       });
       return false;
@@ -284,6 +315,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       clearAuthenticatedQueryCache();
 
       const requirement = awaitingMfaResponse ? getLoginRequirement(err) : null;
+      const retainChallenge = awaitingMfaResponse && !requirement && shouldRetainMfaChallenge(err);
       const message = requirement ? null : getApiErrorMessage(err, 'MFA verification failed.');
       set({
         token: null,
@@ -291,7 +323,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
         error: message,
         loginRequirement: requirement,
-        mfaChallenge: requirement ? null : mfaChallenge,
+        mfaChallenge: retainChallenge ? mfaChallenge : null,
         isAuthenticated: false,
       });
       return false;
