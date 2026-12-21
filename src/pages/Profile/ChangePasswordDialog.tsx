@@ -4,6 +4,7 @@ import { getApiErrorMessage } from '@/api/errors';
 import { changeOwnPassword } from '@/api/profile';
 import { testPasswordPattern, useApiRequirements } from '@/api/users';
 import { themeColors } from '@/theme';
+import { profileStyles } from './profileStyles';
 
 export function ChangePasswordDialog({ onClose, onSaved }: {
   onClose: () => void;
@@ -57,12 +58,12 @@ export function ChangePasswordDialog({ onClose, onSaved }: {
               <Dialog.Body>
                 <Stack gap={4}>
                   <Field.Root required>
-                    <Field.Label>New password</Field.Label>
-                    <Input ref={inputRef} name="newPassword" type="password" autoComplete="new-password" disabled={isSaving} />
+                    <Field.Label {...profileStyles.label}>New password</Field.Label>
+                    <Input {...profileStyles.field} ref={inputRef} name="newPassword" type="password" autoComplete="new-password" disabled={isSaving} />
                   </Field.Root>
                   <Field.Root required>
-                    <Field.Label>Confirm new password</Field.Label>
-                    <Input name="confirmation" type="password" autoComplete="new-password" disabled={isSaving} />
+                    <Field.Label {...profileStyles.label}>Confirm new password</Field.Label>
+                    <Input {...profileStyles.field} name="confirmation" type="password" autoComplete="new-password" disabled={isSaving} />
                   </Field.Root>
                   <Link href={passwordPolicyLink} target="_blank" rel="noopener noreferrer" color={themeColors.text.link}>
                     Password policy
@@ -71,11 +72,10 @@ export function ChangePasswordDialog({ onClose, onSaved }: {
                 </Stack>
               </Dialog.Body>
               <Dialog.Footer>
-                <Button variant="outline" type="button" disabled={isSaving} onClick={onClose}>Cancel</Button>
+                <Button {...profileStyles.action} type="button" disabled={isSaving} onClick={onClose}>Cancel</Button>
                 <Button
                   type="submit"
-                  bg={themeColors.brand.primary}
-                  color={themeColors.text.inverse}
+                  {...profileStyles.primary}
                   loading={isSaving}
                   disabled={isLoading}
                 >

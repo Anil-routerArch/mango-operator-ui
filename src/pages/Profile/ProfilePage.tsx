@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Box, Button, Field, Grid, Heading, HStack, Input, Spinner, Stack, Text, Textarea } from '@chakra-ui/react';
+import {
+  Box, Button, Field, Flex, Grid, Heading, HStack, IconButton, Input, Spinner, Stack, StackSeparator, Text, Textarea,
+} from '@chakra-ui/react';
 import { getApiErrorMessage } from '@/api/errors';
 import { updateOwnProfile } from '@/api/profile';
+import { Icon } from '@/components/icons/Icon';
 import { ProfileAvatar } from '@/components/ui/ProfileAvatar';
 import { toaster } from '@/components/ui/toaster';
 import { Header } from '@/layout/Header';
@@ -10,21 +13,52 @@ import { themeColors } from '@/theme';
 import type { User } from '@/types/auth';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { ProfilePictureDialog } from './ProfilePictureDialog';
+import { profileStyles } from './profileStyles';
 
-function ProfileSection({ title, children }: { title: string; children: ReactNode }) {
+function ProfileSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <Box as="section" border="1px solid" borderColor={themeColors.panel.border} borderRadius="8px" p={5}>
-      <Heading as="h2" size="md" mb={4} color={themeColors.text.title}>{title}</Heading>
-      {children}
+    <Box
+      as="section"
+      minW={0}
+      bg={themeColors.panel.bg}
+      border="1px solid"
+      borderColor={themeColors.panel.border}
+      borderRadius="8px"
+    >
+      <Flex
+        align="center"
+        justify="space-between"
+        gap={3}
+        minH="56px"
+        px={5}
+        borderBottom="1px solid"
+        borderColor={themeColors.panel.divider}
+      >
+        <Heading as="h2" fontSize="15px" fontWeight="700" color={themeColors.panel.header}>{title}</Heading>
+        {action}
+      </Flex>
+      <Box p={5}>{children}</Box>
     </Box>
   );
 }
 
-function Detail({ label, value }: { label: string; value?: string }) {
+function Detail({ label, value }: { label: string; value?: ReactNode }) {
   return (
     <Box>
-      <Text as="dt" fontSize="sm" color={themeColors.text.secondary}>{label}</Text>
-      <Text as="dd" overflowWrap="anywhere">{value || 'Unavailable'}</Text>
+      <Text as="dt" {...profileStyles.label} mb={1}>{label}</Text>
+      <Box as="dd" fontSize="14px" color={themeColors.text.primary} overflowWrap="anywhere">
+        {value || <Text color={themeColors.text.muted}>Unavailable</Text>}
+      </Box>
+    </Box>
+  );
+}
+
+function StatusBadge({ label, tone }: { label: string; tone: keyof typeof themeColors.status }) {
+  const { bg, border, text } = themeColors.status[tone];
+  return (
+    <Box as="span" display="inline-flex" alignItems="center" bg={bg} border="1px solid" borderColor={border}
+      color={text} borderRadius="full" px={2.5} py={0.5} fontSize="12px" fontWeight="600">
+      {label}
     </Box>
   );
 }
@@ -71,44 +105,51 @@ function PersonalInformation({ user }: { user: User }) {
   };
 
   return (
-    <ProfileSection title="Personal information">
+    <ProfileSection
+      title="Personal information"
+      action={!isEditing && (
+        <IconButton
+          {...profileStyles.action}
+          size="sm"
+          type="button"
+          aria-label="Edit personal information"
+          title="Edit personal information"
+          onClick={() => {
+            setError('');
+            setIsEditing(true);
+          }}
+        >
+          <Icon name="edit" size={16} />
+        </IconButton>
+      )}
+    >
       {isEditing ? (
         <form onSubmit={save}>
           <Stack gap={4}>
             <Field.Root required>
-              <Field.Label>Name</Field.Label>
-              <Input name="name" defaultValue={user.name} disabled={isSaving} autoComplete="name" />
+              <Field.Label {...profileStyles.label}>Name</Field.Label>
+              <Input {...profileStyles.field} name="name" defaultValue={user.name} disabled={isSaving} autoComplete="name" autoFocus />
             </Field.Root>
             <Box as="dl"><Detail label="Email" value={user.email} /></Box>
             <Field.Root>
-              <Field.Label>Description</Field.Label>
-              <Textarea name="description" defaultValue={user.description ?? ''} disabled={isSaving} />
+              <Field.Label {...profileStyles.label}>Description</Field.Label>
+              <Textarea {...profileStyles.field} minH="112px" name="description" defaultValue={user.description ?? ''} disabled={isSaving} />
             </Field.Root>
             {error && <Text role="alert" color={themeColors.status.error.text}>{error}</Text>}
             <HStack justify="flex-end">
-              <Button variant="outline" type="button" disabled={isSaving} onClick={() => setIsEditing(false)}>Cancel</Button>
-              <Button type="submit" loading={isSaving} bg={themeColors.brand.primary} color={themeColors.text.inverse}>Save</Button>
+              <Button {...profileStyles.action} type="button" disabled={isSaving} onClick={() => setIsEditing(false)}>Cancel</Button>
+              <Button {...profileStyles.primary} type="submit" loading={isSaving}>Save</Button>
             </HStack>
           </Stack>
         </form>
       ) : (
-        <Stack gap={4}>
-          <Stack as="dl" gap={3}>
-            <Detail label="Name" value={user.name} />
-            <Detail label="Email" value={user.email} />
-            <Detail label="Description" value={user.description || 'No description'} />
-          </Stack>
-          <Button
-            alignSelf="start"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setError('');
-              setIsEditing(true);
-            }}
-          >
-            Edit
-          </Button>
+        <Stack as="dl" gap={4} separator={<StackSeparator borderColor={themeColors.panel.divider} />}>
+          <Detail label="Name" value={user.name} />
+          <Detail label="Email" value={user.email} />
+          <Detail label="Description" value={user.description
+            ? <Text whiteSpace="pre-wrap">{user.description}</Text>
+            : <Text color={themeColors.text.muted}>No description</Text>}
+          />
         </Stack>
       )}
     </ProfileSection>
@@ -117,51 +158,65 @@ function PersonalInformation({ user }: { user: User }) {
 
 function ProfileDetails({ user }: { user: User }) {
   const [dialog, setDialog] = useState<'picture' | 'password' | null>(null);
-  const accountStatus = user.suspended === true ? 'Suspended' : user.suspended === false ? 'Active' : undefined;
+  const accountStatus = user.suspended === true ? <StatusBadge label="Suspended" tone="suspended" />
+    : user.suspended === false ? <StatusBadge label="Active" tone="active" /> : undefined;
   const verification = user.waitingForEmailCheck === true
-    ? 'Pending verification'
-    : user.validated === true ? 'Verified' : user.validated === false ? 'Unverified' : undefined;
+    ? <StatusBadge label="Pending verification" tone="pending" />
+    : user.validated === true ? <StatusBadge label="Verified" tone="active" />
+      : user.validated === false ? <StatusBadge label="Unverified" tone="suspended" /> : undefined;
   const mfa = user.userTypeProprietaryInfo?.mfa;
-  const mfaStatus = mfa?.enabled === true ? 'Enabled' : mfa?.enabled === false ? 'Disabled' : undefined;
+  const mfaStatus = mfa?.enabled === true ? <StatusBadge label="Enabled" tone="active" />
+    : mfa?.enabled === false ? <StatusBadge label="Disabled" tone="suspended" /> : undefined;
   const mfaMethods = { authenticator: 'Authenticator app', email: 'Email', sms: 'SMS' };
   const method = mfa?.method ? mfaMethods[mfa.method] : undefined;
 
   return (
     <>
-      <Grid templateColumns={{ base: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' }} gap={5}>
+      <Stack gap={5}>
         <ProfileSection title="Profile summary">
-          <Stack gap={4} align="start">
-            <HStack gap={4} align="start">
+          <Flex direction={{ base: 'column', md: 'row' }} align={{ base: 'start', md: 'center' }}
+            justify="space-between" gap={4}>
+            <HStack gap={4} minW={0} align="center">
               <ProfileAvatar user={user} size="xl" />
-              <Stack gap={1}>
-                <Text fontWeight="bold" overflowWrap="anywhere">{user.name || user.email}</Text>
-                <Text color={themeColors.text.secondary} overflowWrap="anywhere">{user.email}</Text>
-                <Text textTransform="capitalize">{user.userRole || 'Unavailable'}</Text>
-                <Text>{accountStatus || 'Status unavailable'}</Text>
+              <Stack gap={1} minW={0}>
+                <Text fontSize="20px" fontWeight="700" color={themeColors.text.title} overflowWrap="anywhere">
+                  {user.name || user.email}
+                </Text>
+                {user.name && <Text fontSize="13px" color={themeColors.text.secondary} overflowWrap="anywhere">{user.email}</Text>}
+                <HStack flexWrap="wrap" mt={1}>
+                  <Text fontSize="12px" fontWeight="600" textTransform="capitalize" color={themeColors.text.secondary}>
+                    {user.userRole || 'Unavailable'}
+                  </Text>
+                  {accountStatus}
+                </HStack>
               </Stack>
             </HStack>
-            <Button variant="outline" size="sm" onClick={() => setDialog('picture')}>Manage profile picture</Button>
-          </Stack>
+            <Button {...profileStyles.action} size="sm" onClick={() => setDialog('picture')}>Manage profile picture</Button>
+          </Flex>
         </ProfileSection>
-        <PersonalInformation user={user} />
-        <ProfileSection title="Account details">
-          <Stack as="dl" gap={3}>
-            <Detail label="Email verification" value={verification} />
-            <Detail label="Account created" value={formatDate(user.creationDate)} />
-            <Detail label="Last sign-in" value={formatDate(user.lastLogin)} />
-            <Detail label="Account status" value={accountStatus} />
+        <Grid alignItems="start" templateColumns={{ base: 'minmax(0, 1fr)', lg: 'minmax(0, 3fr) minmax(0, 2fr)' }} gap={5}>
+          <PersonalInformation user={user} />
+          <Stack gap={5} minW={0}>
+            <ProfileSection title="Account details">
+              <Grid as="dl" gap={4} templateColumns={{ base: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }}>
+                <Detail label="Email verification" value={verification} />
+                <Detail label="Account status" value={accountStatus} />
+                <Detail label="Account created" value={formatDate(user.creationDate)} />
+                <Detail label="Last sign-in" value={formatDate(user.lastLogin)} />
+              </Grid>
+            </ProfileSection>
+            <ProfileSection title="Account security">
+              <Stack gap={4} align="start">
+                <Stack as="dl" gap={3}>
+                  <Detail label="Multi-factor authentication" value={mfaStatus} />
+                  <Detail label="MFA method" value={method || (mfa?.enabled === false ? 'None' : undefined)} />
+                </Stack>
+                <Button {...profileStyles.action} size="sm" onClick={() => setDialog('password')}>Change password</Button>
+              </Stack>
+            </ProfileSection>
           </Stack>
-        </ProfileSection>
-        <ProfileSection title="Account security">
-          <Stack gap={4} align="start">
-            <Stack as="dl" gap={3}>
-              <Detail label="Multi-factor authentication" value={mfaStatus} />
-              <Detail label="MFA method" value={method || (mfa?.enabled === false ? 'None' : undefined)} />
-            </Stack>
-            <Button variant="outline" size="sm" onClick={() => setDialog('password')}>Change password</Button>
-          </Stack>
-        </ProfileSection>
-      </Grid>
+        </Grid>
+      </Stack>
       {dialog === 'picture' && <ProfilePictureDialog user={user} onClose={() => setDialog(null)} onSaved={reportSaved} />}
       {dialog === 'password' && <ChangePasswordDialog onClose={() => setDialog(null)} onSaved={reportSaved} />}
     </>

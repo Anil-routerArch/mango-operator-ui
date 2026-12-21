@@ -5,6 +5,7 @@ import { removeOwnAvatar, uploadOwnAvatar } from '@/api/profile';
 import { ProfileAvatar } from '@/components/ui/ProfileAvatar';
 import { themeColors } from '@/theme';
 import type { User } from '@/types/auth';
+import { profileStyles } from './profileStyles';
 
 export function ProfilePictureDialog({ user, onClose, onSaved }: {
   user: User;
@@ -67,10 +68,10 @@ export function ProfilePictureDialog({ user, onClose, onSaved }: {
                 ) : (
                   <ProfileAvatar user={remove ? { ...user, avatar: undefined } : user} size="xl" />
                 )}
-                <Input aria-label="Upload profile picture" type="file" accept="image/*" disabled={isSaving} onChange={handleFile} />
+                <Input {...profileStyles.field} aria-label="Upload profile picture" type="file" accept="image/*" disabled={isSaving} onChange={handleFile} />
                 {(picture || (hasAvatar && !remove)) && (
                   <Button
-                    variant="outline"
+                    {...profileStyles.action}
                     disabled={isSaving}
                     onClick={() => {
                       setError('');
@@ -85,10 +86,9 @@ export function ProfilePictureDialog({ user, onClose, onSaved }: {
               </Stack>
             </Dialog.Body>
             <Dialog.Footer>
-              <Button variant="outline" disabled={isSaving} onClick={onClose}>Cancel</Button>
+              <Button {...profileStyles.action} disabled={isSaving} onClick={onClose}>Cancel</Button>
               <Button
-                bg={themeColors.brand.primary}
-                color={themeColors.text.inverse}
+                {...profileStyles.primary}
                 loading={isSaving}
                 disabled={!picture && !remove}
                 onClick={save}
