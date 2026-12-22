@@ -10,6 +10,11 @@ import {
 import type { User, LoginCredentials, LoginApiResponse } from '@/types/auth';
 import { clearPropertyAssociationRecovery } from './propertyAssociationRecoveryStore';
 
+export interface ProfileSession {
+  id: string;
+  token: string;
+}
+
 export interface AuthState {
   token: string | null;
   user: User | null;
@@ -25,6 +30,7 @@ export interface AuthState {
   submitMfa: (answer: string, rememberMe?: boolean) => Promise<boolean>;
   logout: () => Promise<void>;
   fetchProfile: () => Promise<User | null>;
+  updateSessionProfile: (write: (session: ProfileSession) => Promise<User | null>) => Promise<User | null>;
   clearError: () => void;
 
   // Role & Authorization Helpers
@@ -33,6 +39,30 @@ export interface AuthState {
 }
 
 const STORAGE_KEY = 'access_token';
+
+interface ProfileSync {
+  session: ProfileSession;
+  revision: number;
+  confirmedRevision?: number;
+  pendingWrite?: Promise<void>;
+  read?: Promise<User | null>;
+}
+
+let profileSync: ProfileSync | undefined;
+
+function getProfileSync({ isAuthenticated, token, user }: AuthState) {
+  if (!isAuthenticated || !token || !user?.id) return undefined;
+  return profileSync ??= { session: { id: user.id, token }, revision: 0 };
+}
+
+export async function readSessionProfile({ token }: ProfileSession): Promise<User | null> {
+  try {
+    const { data } = await axiosSec.get<User>('oauth2?me=true', { headers: { Authorization: `Bearer ${token}` } });
+    return data;
+  } catch {
+    return null;
+  }
+}
 
 function toSessionUser(user: User): User {
   const info = user.userTypeProprietaryInfo;
@@ -270,18 +300,67 @@ export const useAuthStore = create<AuthState>((set, get) => ({
    * Refreshes the currently logged in user profile.
    */
   fetchProfile: async () => {
-    const { token, user } = get();
-    if (!token) return null;
+    const sync = getProfileSync(get());
+    if (!sync) return null;
 
-    try {
-      const { data } = await axiosSec.get<User>('oauth2?me=true');
-      if (get().token !== token || !data?.id || (user && data.id !== user.id)) return null;
+    while (sync.pendingWrite) {
+      await sync.pendingWrite;
+      if (profileSync !== sync) return null;
+    }
+    if (sync.read) return sync.read;
+
+    const revision = sync.revision;
+    const request = (async () => {
+      const data = await readSessionProfile(sync.session);
+      while (sync.pendingWrite) {
+        await sync.pendingWrite;
+        if (profileSync !== sync) return null;
+      }
+      if (profileSync !== sync) return null;
+      // The GET can finish after an accepted mutation. Give its callers the
+      // confirmed profile while leaving the older response out of the store.
+      if (sync.revision !== revision) return sync.confirmedRevision === sync.revision ? get().user : null;
+      if (!data || data.id !== sync.session.id) return null;
       const profile = toSessionUser(data);
+      sync.confirmedRevision = revision;
       set({ user: profile });
       return profile;
-    } catch {
-      return null;
+    })();
+
+    sync.read = request;
+    try {
+      return await request;
+    } finally {
+      if (sync.read === request) sync.read = undefined;
     }
+  },
+
+  updateSessionProfile: async (write) => {
+    const sync = getProfileSync(get());
+    if (!sync) throw new Error('Sign in again to update your profile.');
+
+    const result = (sync.pendingWrite ?? Promise.resolve()).then(async () => {
+      if (profileSync !== sync) throw new Error('Your session changed. Open My Profile again.');
+      const data = await write(sync.session);
+      if (profileSync !== sync) return null;
+
+      sync.revision++;
+      sync.read = undefined;
+      const profile = data?.id === sync.session.id ? toSessionUser(data) : null;
+      if (profile) {
+        sync.confirmedRevision = sync.revision;
+        set({ user: profile });
+      }
+      return profile;
+    });
+
+    // Keep later saves running even when an earlier write is rejected.
+    const clearPendingWrite = () => {
+      if (sync.pendingWrite === pending) sync.pendingWrite = undefined;
+    };
+    const pending = result.then(clearPendingWrite, clearPendingWrite);
+    sync.pendingWrite = pending;
+    return result;
   },
 
   // Role Checks
@@ -291,3 +370,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return role === 'root' || role === 'admin';
   },
 }));
+
+useAuthStore.subscribe((state, previous) => {
+  if (state.token !== previous.token || state.user?.id !== previous.user?.id ||
+      state.isAuthenticated !== previous.isAuthenticated) {
+    profileSync = undefined;
+  }
+});

@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test from 'node:test';
+import { act, createElement as h } from 'react';
 import { AxiosError } from 'axios';
+import { Window } from 'happy-dom';
 import { createSourceLoader } from './load-api-module.mjs';
+
+const require = createRequire(import.meta.url);
+const { ChakraProvider } = require('@chakra-ui/react');
+const { MemoryRouter } = require('react-router-dom');
 
 function setup(t, role) {
   for (const key of ['localStorage', 'sessionStorage']) {
@@ -19,13 +26,13 @@ function setup(t, role) {
   setApiToken(session.token);
   t.after(() => queryClient.clear());
   return {
-    axiosSec, queryClient, session, user, useAuthStore,
+    axiosSec, queryClient, session, user, useAuthStore, load,
     profile: load('api/profile'), keys: load('api/profileApiKeys'), mfa: load('api/profileMfa'),
   };
 }
 
 for (const role of ['root', 'csr']) {
-  test(`${role} updates only their own profile and refreshes it through OWSEC`, async (t) => {
+  test(`${role} updates only their own profile and applies the OWSEC PUT response`, async (t) => {
     const { axiosSec, user, useAuthStore, profile } = setup(t, role);
     const updated = { ...user, name: 'Updated name', description: 'Updated description' };
     const calls = [];
@@ -39,11 +46,156 @@ for (const role of ['root', 'csr']) {
     });
     assert.deepEqual(calls, [
       ['put', 'user/signed-in', { name: updated.name, description: updated.description }],
-      ['get', 'oauth2?me=true', undefined],
     ]);
     assert.deepEqual(useAuthStore.getState().user, updated);
   });
 }
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((finish) => { resolve = finish; });
+  return { promise, resolve };
+}
+
+test('profile saves finish in order and a stale GET cannot roll back the header or MFA badge', async (t) => {
+  const { axiosSec, user, useAuthStore, profile, mfa, load } = setup(t, 'admin');
+  const oldReadStarted = deferred();
+  const oldRead = deferred();
+  const nameWriteStarted = deferred();
+  const nameWrite = deferred();
+  const disabled = { enabled: false, method: 'email' };
+  const enabled = { enabled: true, method: 'email' };
+  const oldProfile = { ...user, userTypeProprietaryInfo: { mfa: disabled, mobiles: [] } };
+  const renamed = { ...oldProfile, name: 'Updated operator' };
+  const latest = { ...renamed, userTypeProprietaryInfo: { mfa: enabled, mobiles: [] } };
+  useAuthStore.setState({ user: oldProfile });
+  const requests = [];
+  let readCount = 0;
+  axiosSec.defaults.adapter = async (config) => {
+    requests.push([config.method, config.url]);
+    if (config.method === 'get') {
+      readCount++;
+      if (readCount > 1) return { status: 200, data: latest, config };
+      oldReadStarted.resolve();
+      await oldRead.promise;
+      return { status: 200, data: oldProfile, config };
+    }
+    const payload = JSON.parse(config.data);
+    if (payload.name) {
+      nameWriteStarted.resolve();
+      await nameWrite.promise;
+      return { status: 200, data: renamed, config };
+    }
+    assert.deepEqual(payload, { userTypeProprietaryInfo: { mfa: enabled } });
+    return { status: 200, data: latest, config };
+  };
+
+  const refresh = useAuthStore.getState().fetchProfile();
+  await oldReadStarted.promise;
+  const overlappingRefresh = useAuthStore.getState().fetchProfile();
+  const nameSave = profile.updateOwnProfile({ name: renamed.name, description: '' });
+  await nameWriteStarted.promise;
+  const mfaSave = mfa.updateOwnMfa({ method: 'email' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requests, [['get', 'oauth2?me=true'], ['put', 'user/signed-in']]);
+
+  nameWrite.resolve();
+  assert.deepEqual(await nameSave, renamed);
+  assert.deepEqual(await mfaSave, latest);
+  assert.deepEqual(requests, [
+    ['get', 'oauth2?me=true'], ['put', 'user/signed-in'], ['put', 'user/signed-in'],
+  ]);
+  assert.deepEqual(await useAuthStore.getState().fetchProfile(), latest);
+  oldRead.resolve();
+  assert.deepEqual(await refresh, latest);
+  assert.deepEqual(await overlappingRefresh, latest);
+  assert.equal(readCount, 2);
+
+  const window = new Window();
+  const globals = {
+    window,
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.fromEntries(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const { createRoot } = require('react-dom/client');
+  const host = window.document.body.appendChild(window.document.createElement('div'));
+  const root = createRoot(host);
+  t.after(async () => {
+    await act(async () => { root.unmount(); });
+    await window.happyDOM.close();
+    for (const [key, descriptor] of Object.entries(previous)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  const { Header } = load('layout/Header');
+  const { ProfileMfaSettings } = load('pages/Profile/ProfileMfaSettings');
+  const { system } = load('theme');
+  await act(async () => {
+    root.render(h(ChakraProvider, { value: system }, h(MemoryRouter, null,
+      h(Header), h(ProfileMfaSettings, { user: useAuthStore.getState().user, onSaved: () => {} }))));
+  });
+  assert.match(host.querySelector('header').textContent, /Updated operator/);
+  assert.ok(host.querySelector('button[aria-label="Deactivate Email MFA"]'));
+});
+
+test('a refresh requested during a failed write waits for the next queued save', async (t) => {
+  const { axiosSec, user, useAuthStore, profile } = setup(t, 'admin');
+  const writeStarted = deferred();
+  const firstWrite = deferred();
+  const updated = { ...user, notes: [{ note: 'Next save', created: 42 }] };
+  const methods = [];
+  axiosSec.defaults.adapter = async (config) => {
+    methods.push(config.method);
+    if (config.method === 'put' && JSON.parse(config.data).name) {
+      writeStarted.resolve();
+      await firstWrite.promise;
+      throw new AxiosError('Write rejected', AxiosError.ERR_BAD_REQUEST, config, null, {
+        status: 400, data: { ErrorDescription: 'Write rejected.' }, config,
+      });
+    }
+    return { status: 200, data: updated, config };
+  };
+
+  const failed = assert.rejects(profile.updateOwnProfile({ name: 'Rejected', description: '' }), /Write rejected/);
+  await writeStarted.promise;
+  const refresh = useAuthStore.getState().fetchProfile();
+  const nextSave = profile.addOwnProfileNote('Next save');
+  assert.deepEqual(methods, ['put']);
+  firstWrite.resolve();
+  await failed;
+  assert.deepEqual(await nextSave, updated);
+  assert.deepEqual(await refresh, updated);
+  assert.deepEqual(methods, ['put', 'put', 'get']);
+});
+
+test('switching sessions drops a late response and prevents a queued write from being sent', async (t) => {
+  const { axiosSec, session, user, useAuthStore, profile } = setup(t, 'admin');
+  const writeStarted = deferred();
+  const write = deferred();
+  const requests = [];
+  axiosSec.defaults.adapter = async (config) => {
+    requests.push([config.url, config.headers.Authorization]);
+    writeStarted.resolve();
+    await write.promise;
+    return { status: 200, data: { ...user, name: 'Old session update' }, config };
+  };
+  const active = profile.updateOwnProfile({ name: 'Old session update', description: '' });
+  await writeStarted.promise;
+  const queued = assert.rejects(profile.addOwnProfileNote('Old session note'), /Your session changed/);
+  const newUser = { ...user, id: 'new-account', name: 'Other operator' };
+  useAuthStore.setState({ ...session, token: 'new-token', user: newUser });
+  write.resolve();
+  assert.equal(await active, null);
+  await queued;
+  assert.deepEqual(requests, [['user/signed-in', 'Bearer test-token']]);
+  assert.deepEqual(useAuthStore.getState().user, newUser);
+});
 
 test('password change submits only the replacement password and preserves OWSEC failures', async (t) => {
   const { axiosSec, useAuthStore, user, profile } = setup(t, 'admin');
@@ -67,7 +219,7 @@ test('password change submits only the replacement password and preserves OWSEC 
   assert.equal(reads, 0);
   accepted = true;
   await profile.changeOwnPassword('Replacement1!');
-  assert.equal(reads, 1);
+  assert.equal(reads, 0);
   assert.equal(useAuthStore.getState().token, 'test-token');
 });
 
@@ -120,7 +272,7 @@ test('an unauthenticated write is blocked and an OWSEC denial does not refresh t
   assert.equal(useAuthStore.getState().user.name, 'Operator');
 });
 
-test('profile notes are appended to the signed-in account and refreshed with the server author and date', async (t) => {
+test('profile notes use the server author and date returned by the write', async (t) => {
   const { axiosSec, user, useAuthStore, profile } = setup(t, 'admin');
   const notes = [{ note: 'Updated deployment notes', created: 1760000000, createdBy: user.email }];
   const calls = [];
@@ -131,7 +283,6 @@ test('profile notes are appended to the signed-in account and refreshed with the
   await profile.addOwnProfileNote(notes[0].note);
   assert.deepEqual(calls, [
     ['put', 'user/signed-in', { notes: [{ note: notes[0].note, created: 0 }] }],
-    ['get', 'oauth2?me=true', undefined],
   ]);
   assert.deepEqual(useAuthStore.getState().user.notes, notes);
 });
@@ -194,10 +345,8 @@ test('authenticator setup reads OWSEC’s QR and follows its verification stages
     } else if (url === 'totp') {
       assert.deepEqual(JSON.parse(request.data), {});
       data = params.index === 1 ? { nextIndex: 2, moreCodes: true } : { nextIndex: 2, moreCodes: false };
-    } else if (method === 'put') {
-      assert.deepEqual(JSON.parse(request.data), { userTypeProprietaryInfo: { mfa: config } });
-      data = {};
     } else {
+      assert.deepEqual(JSON.parse(request.data), { userTypeProprietaryInfo: { mfa: config } });
       data = { ...user, userTypeProprietaryInfo: { mfa: config, authenticatorSecret: 'test-only-secret' } };
     }
     return { config: request, status: 200, data };
@@ -211,7 +360,6 @@ test('authenticator setup reads OWSEC’s QR and follows its verification stages
     ['put', 'totp', { index: 1, value: '012345' }],
     ['put', 'totp', { index: 2, value: '654321' }],
     ['put', 'user/signed-in', undefined],
-    ['get', 'oauth2?me=true', undefined],
   ]);
   assert.deepEqual(updated.userTypeProprietaryInfo.mfa, config);
   assert.equal(useAuthStore.getState().user.userTypeProprietaryInfo.authenticatorSecret, undefined);

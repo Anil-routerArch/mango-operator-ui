@@ -1,5 +1,5 @@
 import { axiosSec } from './client';
-import { getProfileSession, refreshProfile } from './profile';
+import { getProfileSession, saveOwnProfile } from './profile';
 
 export type MfaMethod = 'authenticator' | 'email' | 'sms';
 
@@ -41,13 +41,11 @@ export async function verifyPhoneCode(phone: string, code: string) {
   await axiosSec.post('sms', { to: phone }, { params: { completeValidation: true, validationCode: code } });
 }
 
-export async function updateOwnMfa(settings: MfaSettings) {
-  const session = getProfileSession();
-  await axiosSec.put(`user/${encodeURIComponent(session.id)}`, {
+export function updateOwnMfa(settings: MfaSettings) {
+  return saveOwnProfile({
     userTypeProprietaryInfo: {
       mfa: { enabled: settings.method !== '', method: settings.method },
       ...(settings.method === 'sms' ? { mobiles: [{ number: settings.phone }] } : {}),
     },
   });
-  return refreshProfile(session);
 }
