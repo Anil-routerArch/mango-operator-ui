@@ -307,7 +307,7 @@ const getUnifiedDeviceTypeCatalog = async (
 };
 
 export const useMergedDeviceTypeCatalog = (enabled = true) => {
-  const { data, isPending, isFetching, isError, refetch } = useQuery({
+  const { data, isPending, isFetching, isError, error, refetch } = useQuery({
     queryKey: FIRMWARE_DEVICE_CATALOG_KEY,
     queryFn: ({ signal }) => getUnifiedDeviceTypeCatalog(signal),
     staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
@@ -319,6 +319,7 @@ export const useMergedDeviceTypeCatalog = (enabled = true) => {
     mergedCatalog: enabled ? data : undefined,
     isLoading: enabled && isPending,
     failures: isError ? ['device-type catalog'] : [],
+    error: isError ? error : null,
     isFetching,
     refetch: () => refetch({ cancelRefetch: false }),
   };

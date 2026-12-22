@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { axiosMdu, axiosProv, dashboardRequestConfig } from './client';
-import { retryScopeRequest } from './errors';
+import { axiosMdu, axiosProv, dashboardRequestConfig, resourceRequestConfig } from './client';
+import { isAuthorizationError, retryScopeRequest } from './errors';
 import { getModularConfigurationsBatch, type ModularConfigurationApiResponse } from './modularConfigurations';
 
 export type PropertyScopeType = 'property' | 'venue';
@@ -355,14 +355,15 @@ export const useOwprovRawTree = (enabled = true) =>
     enabled,
   });
 
-export const usePropertyTree = (dashboard?: { principalKey: string; revision: number; enabled: boolean }) =>
+export const usePropertyTree = (dashboard?: { principalKey: string; revision: number; enabled: boolean }, enabled = true) =>
   useQuery({
     queryKey: dashboard
       ? ['dashboard-property-tree', dashboard.principalKey, dashboard.revision]
       : ['property-tree'],
     queryFn: async (context) => {
       const { data } = await axiosMdu.get<{ nodes: PropertyTreeNode[] }>(
-        'properties/tree', dashboard ? { ...dashboardRequestConfig, signal: context.signal } : undefined
+        'properties/tree', dashboard ? { ...dashboardRequestConfig, signal: context.signal }
+          : resourceRequestConfig(context.queryKey, context.signal)
       );
       // The MDU tree contract is structural. Older MDU/OWPROV payloads can
       // still contain Device arrays; normalize to the documented contract so
@@ -372,8 +373,8 @@ export const usePropertyTree = (dashboard?: { principalKey: string; revision: nu
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
-    retry: dashboard ? retryScopeRequest : 1,
-    enabled: dashboard?.enabled ?? true,
+    retry: retryScopeRequest,
+    enabled: dashboard ? dashboard.enabled : (query) => enabled && !isAuthorizationError(query.state.error),
   });
 
 export const usePropertyPortfolio = (enabled = true) =>
@@ -446,15 +447,16 @@ export const useScopedDevices = (
 export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>
   useQuery({
     queryKey: ['scope-details', type, id],
-    queryFn: async () => {
+    queryFn: async ({ queryKey, signal }) => {
       const resource = type === 'property' ? 'entity' : 'venue';
       const { data } = await axiosProv.get<ScopeDetails>(
-        `${resource}/${encodeURIComponent(id!)}?withExtendedInfo=true`
+        `${resource}/${encodeURIComponent(id!)}?withExtendedInfo=true`, resourceRequestConfig(queryKey, signal)
       );
       return data;
     },
     enabled: Boolean(type && id),
     staleTime: 30_000,
+    retry: retryScopeRequest,
   });
 
 export const useScopeContacts = (ids: string[]) =>

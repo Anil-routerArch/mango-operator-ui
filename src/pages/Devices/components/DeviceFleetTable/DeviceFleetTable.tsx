@@ -15,6 +15,7 @@ import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { formatBytes } from '@/utils/format';
 import { useDevicesUiStore } from '@/stores/devicesUiStore';
+import { useAuthStore } from '@/stores/authStore';
 import {
   usePaginatedFleetDevices,
   useDeviceEventsStream,
@@ -31,6 +32,7 @@ import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { toaster } from '@/components/ui/toaster';
 import { DevicePaginationControls } from './DevicePaginationControls';
+import { CreateDeviceDialog } from './CreateDeviceDialog';
 import { DeviceRowActions, type FleetDeviceMenuAction } from './DeviceRowActions';
 import { DeviceConnectionBadge } from './DeviceConnectionBadge';
 import { FirmwareAgeBadge } from '../common/FirmwareAgeBadge';
@@ -74,6 +76,9 @@ export const DeviceFleetTable: React.FC = () => {
   const [deleteTargetSerial, setDeleteTargetSerial] = useState<string | null>(null);
   const [menuAction, setMenuAction] = useState<FleetDeviceMenuAction | null>(null);
   const [menuActionDevice, setMenuActionDevice] = useState<UnifiedFleetDevice | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const role = useAuthStore((state) => state.user?.userRole?.toLowerCase());
+  const canCreate = role === 'root' || role === 'admin';
 
   const handleSelectDevice = (serial: string, tab: DeviceWorkspaceTab = 'overview') => {
     selectDevice(serial, tab);
@@ -471,6 +476,13 @@ export const DeviceFleetTable: React.FC = () => {
             <Icon name="upload" size={15} />
           </IconButton>
 
+          {canCreate && (
+            <IconButton aria-label="Create Device" title="Create Device" size="sm"
+              bg={themeColors.brand.primary} color="white" _hover={{ bg: themeColors.brand.primaryHover }}
+              onClick={() => setShowCreate(true)}>
+              <Icon name="plus" size={16} />
+            </IconButton>
+          )}
           {/* Refresh Fleet Button */}
           <IconButton
             aria-label="Refresh devices"
@@ -901,6 +913,8 @@ export const DeviceFleetTable: React.FC = () => {
           isDisabled={isLoading || isFetching || isError}
         />
       </Box>
+
+      {showCreate && canCreate && <CreateDeviceDialog isRoot={role === 'root'} onClose={() => setShowCreate(false)} />}
 
       {/* Delete Confirmation Dialog */}
       {deleteTargetSerial && (

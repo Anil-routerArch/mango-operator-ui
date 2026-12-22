@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Flex, Spinner, Text, VStack } from '@chakra-ui/react';
+import { Flex, Spinner } from '@chakra-ui/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useDeleteScope, usePropertyTree, useScopeDetails, type PropertyScopeType, type PropertyTreeNode } from '@/api';
 import { toaster } from '@/components/ui/toaster';
 import { parseApiError } from '@/api/errors';
-import { Icon } from '@/components/icons/Icon';
+import { ResourceErrorState } from '@/components/ui/ResourceErrorState';
 import { PropertyPortfolio } from './components/PropertyPortfolio';
 import { ScopeHeader, type PropertyTab } from './components/ScopeHeader';
 import { ScopeOverviewTab } from './components/ScopeOverviewTab';
@@ -35,8 +35,9 @@ export const PropertiesPage: React.FC = () => {
   const scopeType = params.scopeType === 'venue' ? 'venue' : params.scopeType === 'property' ? 'property' : undefined;
   const scopeId = params.scopeId;
   const activeTab: PropertyTab = validTabs.includes(params.tab as PropertyTab) ? params.tab as PropertyTab : 'overview';
-  const { data: nodes = [], isLoading, isError, refetch } = usePropertyTree();
-  const { data: selectedDetails } = useScopeDetails(scopeType, scopeId);
+  const details = useScopeDetails(scopeType, scopeId);
+  const { data: nodes = [], isLoading, error: treeError, refetch } = usePropertyTree(undefined, details.isSuccess);
+  const { data: selectedDetails, error: detailsError } = details;
   const remove = useDeleteScope();
   const [createIntent, setCreateIntent] = useState<{ type: PropertyScopeType; parent: PropertyTreeNode }>();
   const selected = useMemo(() => findTreeNode(nodes, scopeType, scopeId), [nodes, scopeType, scopeId]);
@@ -49,7 +50,7 @@ export const PropertiesPage: React.FC = () => {
     selected={createIntent.parent}
     initialType={createIntent.type}
     contextual
-    parentAvailable={Boolean(findTreeNode(nodes, createIntent.parent.type, createIntent.parent.id))}
+    parentAvailable={!detailsError && !treeError && Boolean(findTreeNode(nodes, createIntent.parent.type, createIntent.parent.id))}
     onClose={() => setCreateIntent(undefined)}
     onCreated={(type, id) => {
       setCreateIntent(undefined);
@@ -63,8 +64,12 @@ export const PropertiesPage: React.FC = () => {
   if (!validTabs.includes(params.tab as PropertyTab)) {
     return <Navigate to={`/properties/${scopeType}/${encodeURIComponent(scopeId)}/overview`} replace />;
   }
-  if (isLoading) return <Flex minH="430px" align="center" justify="center"><Spinner /></Flex>;
-  if (isError || !selected) return <><VStack minH="430px" justify="center"><Icon name="alertTriangle" size={30} /><Text fontWeight="700">This scope is not available in your authorized hierarchy.</Text><Flex gap={2}><Button variant="outline" onClick={() => refetch()}>Retry</Button><Button onClick={() => navigate('/properties')}>All Properties</Button></Flex></VStack>{createModal}</>;
+  if (detailsError || treeError) {
+    return <><ResourceErrorState error={detailsError || treeError} onReturn={() => navigate('/properties')}
+      returnLabel="All Properties" onRetry={() => detailsError ? details.refetch() : refetch()} />{createModal}</>;
+  }
+  if (isLoading || details.isLoading) return <Flex minH="430px" align="center" justify="center"><Spinner /></Flex>;
+  if (!selected) return <><ResourceErrorState onReturn={() => navigate('/properties')} returnLabel="All Properties" />{createModal}</>;
 
   const open = (type: PropertyScopeType, id: string, tab: PropertyTab = 'overview') => navigate(`/properties/${type}/${encodeURIComponent(id)}/${tab}`);
   const refreshSelectedScope = async () => {

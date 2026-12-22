@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, type QueryKey } from '@tanstack/react-query';
 
 // QueryClient configuration matching OpenWiFi standards
 export const queryClient = new QueryClient({
@@ -25,5 +25,14 @@ export const clearAuthenticatedQueryCache = (preserveDashboard = false): void =>
   } else {
     queryClient.clear();
   }
+};
+
+export const clearCacheAfterResourceDenial = (queryKey: QueryKey) => {
+  const owner = queryClient.getQueryCache().find({ queryKey, exact: true });
+  // Keep the request's observer alive long enough to receive the denial.
+  // A background refetch may still have the previously authorized response.
+  owner?.setState({ data: undefined, dataUpdatedAt: 0, isInvalidated: true });
+  queryClient.removeQueries({ predicate: (query) => query !== owner });
+  queryClient.getMutationCache().clear();
 };
 

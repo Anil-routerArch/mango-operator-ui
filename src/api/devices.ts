@@ -1,6 +1,7 @@
 import { useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl } from './client';
+import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl, resourceRequestConfig } from './client';
+import { isAuthorizationError, retryScopeRequest } from './errors';
 import { dispatchDeviceFirmwareUpgrade } from './fms/devices';
 import { normalizeSerial } from './serial';
 import type {
@@ -22,12 +23,49 @@ import type {
   ConfigurationOverride,
   DeviceCapabilitiesResponse,
   DeviceNote,
+  DeviceRules,
 } from '@/types/device';
 import { normalizePlatformDeviceType } from '@/types/device';
 import type { PropertyMapResponse, ScopedDevicesFilters, ScopedDevicesResponse } from './properties';
+import type { ModularConfigurationPayload } from './modularConfigurations';
 
 
 export { normalizeSerial } from './serial';
+
+interface CreateInventoryDevicePayload {
+  serialNumber: string;
+  name: string;
+  deviceGroup: string;
+  deviceType: string;
+  devClass: string;
+  entity?: string;
+  venue?: string;
+  description?: string;
+  notes?: DeviceNote[];
+  deviceRules: DeviceRules;
+  doNotAllowOverrides: boolean;
+  createObjects?: { objects: [{ configuration: ModularConfigurationPayload }] };
+}
+
+export const useCreateInventoryDevice = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: CreateInventoryDevicePayload) => {
+      const { data } = await axiosProv.post<InventoryTagApiResponse>(
+        `inventory/${encodeURIComponent(payload.serialNumber)}`, payload,
+      );
+      return data;
+    },
+    onSuccess: () => {
+      for (const family of [
+        'fleet-devices', 'paginated-fleet-devices', 'devices-controller-dashboard',
+        'scope-devices', 'scope-overview', 'property-portfolio', 'property-map',
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [family] });
+      }
+    },
+  });
+};
 
 /**
  * Normalizes and formats MAC with colons for display: e.g. "60:cf:84:f2:22:90"
@@ -1238,17 +1276,30 @@ export const useUnifiedFleetDevices = useFleetDashboard;
 export const useDeviceOverview = (serialNumber?: string | null) => {
   return useQuery<UnifiedFleetDevice | null>({
     queryKey: ['single-device-overview', serialNumber],
-    queryFn: async () => {
+    queryFn: async ({ queryKey, signal }) => {
       if (!serialNumber) return null;
       const clean = normalizeSerial(serialNumber);
 
-      const [tagRes, gwRes, statusRes, statsRes] = await Promise.allSettled([
-        axiosProv.get<InventoryTagApiResponse>(`inventory/${clean}?withExtendedInfo=true`),
-        axiosMdu.get<GatewayDeviceApiResponse>(`devices/${clean}`),
-        axiosMdu.get<DeviceWithStatusApiResponse>(`devices/${clean}/status`),
-        axiosMdu.get<{ data?: DeviceStatisticsPayload; raw?: DeviceStatisticsPayload }>(
-          `devices/${clean}/statistics?lastOnly=true`,
-        ),
+      const controller = new AbortController();
+      const config = resourceRequestConfig(queryKey, AbortSignal.any([signal, controller.signal]));
+      const settle = async <T,>(request: Promise<T>): Promise<PromiseSettledResult<T>> => {
+        try {
+          return { status: 'fulfilled', value: await request };
+        } catch (error) {
+          if (isAuthorizationError(error)) {
+            controller.abort();
+            throw error;
+          }
+          return { status: 'rejected', reason: error };
+        }
+      };
+      const [tagRes, gwRes, statusRes, statsRes] = await Promise.all([
+        settle(axiosProv.get<InventoryTagApiResponse>(`inventory/${clean}?withExtendedInfo=true`, config)),
+        settle(axiosMdu.get<GatewayDeviceApiResponse>(`devices/${clean}`, config)),
+        settle(axiosMdu.get<DeviceWithStatusApiResponse>(`devices/${clean}/status`, config)),
+        settle(axiosMdu.get<{ data?: DeviceStatisticsPayload; raw?: DeviceStatisticsPayload }>(
+          `devices/${clean}/statistics?lastOnly=true`, config,
+        )),
       ]);
 
       const tag = tagRes.status === 'fulfilled' ? tagRes.value.data : undefined;
@@ -1259,14 +1310,6 @@ export const useDeviceOverview = (serialNumber?: string | null) => {
       const rejections = [tagRes, gwRes, statusRes, statsRes]
         .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
         .map((r) => r.reason);
-
-      // If any core call returned 401 or 403 authorization error, throw immediately
-      const authError = rejections.find(
-        (err: any) => err?.response?.status === 401 || err?.response?.status === 403
-      );
-      if (authError) {
-        throw authError;
-      }
 
       // If neither inventory tag nor gateway device nor status record was found, throw the backend error
       if (!tag && !gw && !status) {
@@ -1390,7 +1433,8 @@ export const useDeviceOverview = (serialNumber?: string | null) => {
       return unified;
     },
     enabled: !!serialNumber,
-    refetchInterval: 15000,
+    retry: retryScopeRequest,
+    refetchInterval: (query) => isAuthorizationError(query.state.error) ? false : 15000,
   });
 };
 export const useDeviceComputedConfiguration = useComputedConfig;
