@@ -10,13 +10,16 @@ const require = createRequire(import.meta.url);
 const { ChakraProvider } = require('@chakra-ui/react');
 const { MemoryRouter } = require('react-router-dom');
 
-function setup(t, role) {
+function setup(t, role, { runtimeEnv, buildEnv } = {}) {
   for (const key of ['localStorage', 'sessionStorage']) {
     if (globalThis[key]) continue;
     globalThis[key] = { getItem: () => null };
     t.after(() => { delete globalThis[key]; });
   }
-  const load = createSourceLoader({ runtimeEnv: { VITE_UCENTRALSEC_URL: 'https://owsec.example.test' } });
+  const load = createSourceLoader({
+    runtimeEnv: { VITE_UCENTRALSEC_URL: 'https://owsec.example.test', ...runtimeEnv },
+    buildEnv,
+  });
   const { axiosSec, setApiToken } = load('api/client');
   const { queryClient } = load('api/queryClient');
   const { useAuthStore } = load('stores/authStore');
@@ -458,6 +461,43 @@ test('invalid avatar selections discard pending changes while picker cancellatio
   assert.deepEqual(requests, []);
 });
 
+for (const { label, limit, runtimeEnv, buildEnv } of [
+  { label: 'OWSEC default', limit: 2_000_000 },
+  { label: 'build-time override', limit: 1_000_000, buildEnv: { VITE_OWSEC_AVATAR_MAXSIZE: '1000000' } },
+  { label: 'runtime override', limit: 3_000_000, runtimeEnv: { VITE_OWSEC_AVATAR_MAXSIZE: '3000000' },
+    buildEnv: { VITE_OWSEC_AVATAR_MAXSIZE: '1000000' } },
+]) {
+  test(`avatar preview enforces the exclusive ${label} size limit`, async (t) => {
+    const { axiosSec, user, load } = setup(t, 'csr', { runtimeEnv, buildEnv });
+    axiosSec.defaults.adapter = async () => assert.fail('Selecting a file must not send an OWSEC request');
+    const createPreview = t.mock.method(URL, 'createObjectURL');
+    const { ProfilePictureDialog } = load('pages/Profile/ProfilePictureDialog');
+    const document = await mountProfileViews(t, load,
+      h(ProfilePictureDialog, { user, onClose: () => {}, onSaved: () => {} }));
+    const input = document.querySelector('input[type="file"]');
+    const save = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Save');
+    const preview = () => document.querySelector('img[alt="Selected profile picture"]');
+    const choose = (size) => act(async () => {
+      input.files = [new File([new Uint8Array(size)], 'picture.png', { type: 'image/png' })];
+      input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    });
+
+    await choose(limit - 1);
+    assert.ok(preview());
+    assert.equal(save.disabled, false);
+    assert.equal(createPreview.mock.callCount(), 1);
+
+    for (const size of [limit, limit + 1]) {
+      await choose(size);
+      assert.equal(preview(), null);
+      assert.equal(save.disabled, true);
+      assert.equal(createPreview.mock.callCount(), 1);
+      assert.equal(document.querySelector('[role="alert"]').textContent,
+        `Choose an image smaller than ${limit.toLocaleString()} bytes.`);
+    }
+  });
+}
+
 test('an unauthenticated write is blocked and an OWSEC denial does not refresh the profile', async (t) => {
   const { axiosSec, session, useAuthStore, profile } = setup(t, 'csr');
   let calls = 0;
@@ -533,6 +573,70 @@ test('API key create, description update, and revoke match the OWSEC contract', 
     ['put', { keyUuid: 'test-key' }, { id: 'test-key', userUuid: 'signed-in', description: 'New description' }],
     ['delete', { keyUuid: 'test-key' }, undefined],
   ]);
+});
+
+for (const { method, label } of [
+  { method: 'put', label: 'Edit description for Deploy' },
+  { method: 'delete', label: 'Revoke API key Deploy' },
+]) {
+  for (const transition of ['logout', 'signing in again']) {
+    test(`a pending API key ${method} cannot report success after ${transition}`, async (t) => {
+      const { axiosSec, user, useAuthStore, load } = setup(t, 'admin');
+      const { ProfileApiKeys } = load('pages/Profile/ProfileApiKeys');
+      const { toaster } = load('components/ui/toaster');
+      const success = t.mock.method(toaster, 'success', () => {});
+      const pending = deferred();
+      const requests = [];
+      const entry = { id: 'test-key', userUuid: user.id, name: 'Deploy', description: 'Old description',
+        expiresOn: 1_900_000_000, lastUse: 0, apiKey: 'fixture-secret' };
+      axiosSec.defaults.adapter = async (config) => {
+        requests.push([config.method, config.url, config.headers.Authorization]);
+        if (config.method === 'get') return { config, status: 200, data: { apiKeys: [entry] } };
+        assert.equal(config.method, method);
+        assert.deepEqual(config.params, { keyUuid: entry.id });
+        await pending.promise;
+        return { config, status: 200, data: {} };
+      };
+
+      const document = await mountProfileViews(t, load, h(ProfileApiKeys));
+      await act(async () => { document.querySelector(`button[aria-label="${label}"]`).click(); });
+      const form = document.querySelector('[role="dialog"] form, [role="alertdialog"] form');
+      assert.ok(form);
+      if (method === 'put') form.elements.namedItem('description').value = 'Updated description';
+      await act(async () => { form.requestSubmit(); });
+      assert.equal(requests.length, 2);
+
+      await act(async () => {
+        useAuthStore.setState(transition === 'logout'
+          ? { token: null, user: null, isAuthenticated: false }
+          : { token: 'replacement-token' });
+        pending.resolve();
+      });
+
+      assert.match(form.querySelector('[role="alert"]').textContent, /Your session changed/);
+      assert.equal(success.mock.callCount(), 0);
+      assert.deepEqual(requests, [
+        ['get', 'apiKey/signed-in', 'Bearer test-token'],
+        [method, 'apiKey/signed-in', 'Bearer test-token'],
+      ]);
+    });
+  }
+}
+
+test('an API key list returning 404 after logout does not report an empty list for the old session', async (t) => {
+  const { axiosSec, keys, useAuthStore } = setup(t, 'admin');
+  const started = deferred();
+  const pending = deferred();
+  axiosSec.defaults.adapter = async (config) => {
+    started.resolve();
+    await pending.promise;
+    throw new AxiosError('Not found', AxiosError.ERR_BAD_REQUEST, config, null, { status: 404, config });
+  };
+  const result = assert.rejects(keys.listOwnApiKeys(), /Your session changed/);
+  await started.promise;
+  useAuthStore.setState({ token: null, user: null, isAuthenticated: false });
+  pending.resolve();
+  await result;
 });
 
 for (const { method, label, notice } of [

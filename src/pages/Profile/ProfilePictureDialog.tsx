@@ -7,6 +7,12 @@ import { themeColors } from '@/theme';
 import type { User } from '@/types/auth';
 import { profileStyles } from './profileStyles';
 
+function getAvatarSizeLimit() {
+  const configured = window._env_?.VITE_OWSEC_AVATAR_MAXSIZE || import.meta.env?.VITE_OWSEC_AVATAR_MAXSIZE;
+  const bytes = Number(configured);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 2_000_000;
+}
+
 export function ProfilePictureDialog({ user, onClose, onSaved }: {
   user: User;
   onClose: () => void;
@@ -28,9 +34,14 @@ export function ProfilePictureDialog({ user, onClose, onSaved }: {
     if (!file) return;
     setError('');
     setRemove(false);
+    setPicture(null);
     if (!file.type.startsWith('image/') || file.size === 0) {
-      setPicture(null);
       setError('Choose an image file.');
+      return;
+    }
+    const limit = getAvatarSizeLimit();
+    if (file.size >= limit) {
+      setError(`Choose an image smaller than ${limit.toLocaleString()} bytes.`);
       return;
     }
     setPicture({ file, preview: URL.createObjectURL(file) });
