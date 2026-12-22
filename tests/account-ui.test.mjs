@@ -12,7 +12,7 @@ const rootDir = path.resolve(import.meta.dirname, '..');
 const buildDir = await mkdtemp(path.join(rootDir, 'node_modules', '.account-ui-test-'));
 const window = new Window({ url: 'http://localhost/#/login' });
 for (const key of [
-  'document', 'HTMLElement', 'Element', 'ShadowRoot', 'Node', 'Event', 'CustomEvent',
+  'document', 'HTMLElement', 'Element', 'ShadowRoot', 'Node', 'Event', 'CustomEvent', 'FormData',
   'MutationObserver', 'ResizeObserver', 'getComputedStyle',
   'localStorage', 'sessionStorage', 'navigator',
 ]) {
@@ -149,10 +149,38 @@ const enter = async (input, value) => {
 const dialog = () => window.document.querySelector('[role=alertdialog][data-state=open]');
 const alertText = (host) => [...host.querySelectorAll('[role=alert]')].map((element) => element.textContent).join(' ');
 
-async function startLogin(host) {
+async function startLogin(host, { revealPassword = false, password = originalPassword } = {}) {
   await enter(host.querySelector('input[type=text]'), operator.email);
-  await enter(host.querySelector('input[type=password]'), originalPassword);
+  await enter(host.querySelector('input[type=password]'), password);
+  if (revealPassword) await click('Show', host);
   await click('Sign In', host);
+}
+
+async function submitReplacement(host, newPassword = replacement) {
+  await until(() => assert.equal(getButton('Change password', host).disabled, false));
+  const [password, confirmation] = host.querySelectorAll('input[autocomplete=new-password]');
+  await enter(password, newPassword);
+  await enter(confirmation, newPassword);
+  await click('Change password', host);
+}
+
+const mfaCodeInput = (host) => host.querySelector('input[placeholder="123456"]');
+
+async function submitMfaCode(host, code = '123456') {
+  await until(() => assert.equal(getButton('Verify & Continue', host).disabled, false));
+  await enter(mfaCodeInput(host), code);
+  await click('Verify & Continue', host);
+}
+
+function assertCleanSignIn(host) {
+  assert.equal(getButton('Sign In', host).disabled, false);
+  const password = host.querySelector('input[name=password]');
+  assert.ok(password);
+  assert.equal(password.value, '');
+  assert.equal(password.type, 'password');
+  assert.ok(button('Show', host));
+  assert.equal(mfaCodeInput(host), null);
+  assert.equal(button('Verify & Continue', host), undefined);
 }
 
 test('required password change renders validation and OWSEC rejection messages', async (t) => {
@@ -245,12 +273,8 @@ test('a password change timeout returns to sign-in and explains how to recover',
     return { status: 403, data: { ErrorCode: 1, ErrorDescription: '1: Password change required.' } };
   });
 
-  await startLogin(host);
-  await until(() => assert.equal(getButton('Change password', host).disabled, false));
-  const [password, confirmation] = host.querySelectorAll('input[autocomplete=new-password]');
-  await enter(password, replacement);
-  await enter(confirmation, replacement);
-  await click('Change password', host);
+  await startLogin(host, { revealPassword: true });
+  await submitReplacement(host);
   await until(() => {
     assert.equal(getButton('Sign In', host).disabled, false);
     assert.match(alertText(host), /Unable to confirm whether your password was changed/);
@@ -258,62 +282,113 @@ test('a password change timeout returns to sign-in and explains how to recover',
   });
   assert.equal(button('Change password', host), undefined);
   assert.equal(host.querySelector('input[type=text]').value, operator.email);
-  assert.equal(host.querySelector('input[type=password]').value, '');
+  assertCleanSignIn(host);
   assert.equal(requests.filter(({ body }) => body?.newPassword).length, 1);
 });
 
-test('MFA rejection leaves the code form available and Back to sign in clears the password', async (t) => {
-  const { host } = await mount(t, LoginPage, ({ url, body }) => {
+test('a wrong MFA code allows retry on the same challenge and Back to sign in clears credentials', async (t) => {
+  const { host, requests } = await mount(t, LoginPage, ({ url }) => {
     if (url === 'oauth2') return { data: { uuid: 'challenge', method: 'authenticator' } };
     assert.equal(url, 'oauth2?completeMFAChallenge=true');
-    assert.deepEqual(body, { uuid: 'challenge', answer: '000000' });
     return { status: 403, data: { ErrorCode: 12, ErrorDetails: 'POST', ErrorDescription: '12: MFA failure.' } };
   });
 
-  await startLogin(host);
-  await until(() => assert.match(host.textContent, /Two-Factor Authentication/));
-  await enter(host.querySelector('input[placeholder="123456"]'), '000000');
-  await click('Verify & Continue', host);
+  await startLogin(host, { revealPassword: true });
+  await submitMfaCode(host, '000000');
   await until(() => assert.match(alertText(host), /Access denied/));
-  assert.equal(getButton('Verify & Continue', host).disabled, false);
+  await submitMfaCode(host, '000001');
+  await until(() => assert.match(alertText(host), /Access denied/));
+  assert.deepEqual(requests.filter(({ url }) => url === 'oauth2?completeMFAChallenge=true').map(({ body }) => body), [
+    { uuid: 'challenge', answer: '000000' },
+    { uuid: 'challenge', answer: '000001' },
+  ]);
   await click('Back to sign in', host);
-  assert.ok(button('Sign In', host));
-  assert.equal(host.querySelector('input[type=password]').value, '');
+  assertCleanSignIn(host);
   assert.equal(alertText(host), '');
 });
 
-test('a profile fetch failure after MFA returns to sign-in for a new challenge', async (t) => {
-  let challengeCount = 0;
+const passwordChangeRequired = {
+  status: 403,
+  data: { ErrorCode: 1, ErrorDescription: '1: Password change required.' },
+};
+
+for (const { description, revealPassword, outcome, message } of [
+  { description: 'a profile failure with Show enabled', revealPassword: true, outcome: 'profile', message: /Profile service unavailable/ },
+  { description: 'a profile failure with the password masked', revealPassword: false, outcome: 'profile', message: /Profile service unavailable/ },
+  { description: 'an MFA timeout', revealPassword: true, outcome: 'timeout', message: /Request timed out/ },
+  { description: 'cancelling MFA', revealPassword: true, outcome: 'cancel', message: /^$/ },
+]) {
+  test(`password change followed by ${description} returns to a clean sign-in`, async (t) => {
+    const { host, requests } = await mount(t, LoginPage, ({ url, body }) => {
+      if (url === 'oauth2?requirements=true') return { data: { passwordPattern: '^.{12,}$' } };
+      if (url === 'oauth2') {
+        if (body.newPassword) {
+          assert.deepEqual(body, { userId: operator.email, password: originalPassword, newPassword: replacement });
+          return { data: { uuid: 'after-change', method: 'authenticator' } };
+        }
+        if (body.password === replacement) return { data: { uuid: 'fresh-challenge', method: 'authenticator' } };
+        return passwordChangeRequired;
+      }
+      if (url === 'oauth2?completeMFAChallenge=true') {
+        assert.deepEqual(body, { uuid: 'after-change', answer: '123456' });
+        if (outcome === 'timeout') throw new AxiosError('Request timed out', AxiosError.ECONNABORTED);
+        assert.equal(outcome, 'profile');
+        return { data: { access_token: 'test-token' } };
+      }
+      if (url === 'systemEndpoints') return { data: { endpoints: [] } };
+      assert.equal(url, 'oauth2?me=true');
+      return { status: 503, data: { ErrorDescription: 'Profile service unavailable.' } };
+    });
+
+    await startLogin(host, { revealPassword });
+    await submitReplacement(host);
+    await until(() => assert.ok(mfaCodeInput(host)));
+    if (outcome === 'cancel') {
+      await enter(mfaCodeInput(host), '123456');
+      await click('Back to sign in', host);
+    } else {
+      await submitMfaCode(host);
+    }
+    await until(() => assert.ok(button('Sign In', host)));
+    assertCleanSignIn(host);
+    assert.match(alertText(host), message);
+    assert.equal(requests.filter(({ url }) => url === 'oauth2?me=true').length, outcome === 'profile' ? 1 : 0);
+    assert.equal(requests.filter(({ url }) => url === 'oauth2?completeMFAChallenge=true').length, outcome === 'cancel' ? 0 : 1);
+
+    await startLogin(host, { password: replacement });
+    await until(() => assert.ok(button('Verify & Continue', host)));
+    assert.equal(mfaCodeInput(host).value, '');
+    assert.equal(alertText(host), '');
+  });
+}
+
+test('a password change required during MFA can use the current credential and start a fresh challenge', async (t) => {
+  const secondReplacement = 'Replacement3!';
+  let changes = 0;
   const { host, requests } = await mount(t, LoginPage, ({ url, body }) => {
+    if (url === 'oauth2?requirements=true') return { data: { passwordPattern: '^.{12,}$' } };
     if (url === 'oauth2') {
-      challengeCount++;
-      return { data: { uuid: `challenge-${challengeCount}`, method: 'authenticator' } };
+      if (body.newPassword) changes++;
+      return { data: { uuid: `challenge-${changes}`, method: 'authenticator' } };
     }
-    if (url === 'oauth2?completeMFAChallenge=true') {
-      assert.deepEqual(body, { uuid: 'challenge-1', answer: '123456' });
-      return { data: { access_token: 'test-token' } };
-    }
-    if (url === 'systemEndpoints') return { data: { endpoints: [] } };
-    assert.equal(url, 'oauth2?me=true');
-    return { status: 503, data: { ErrorDescription: 'Profile service unavailable.' } };
+    assert.equal(url, 'oauth2?completeMFAChallenge=true');
+    assert.deepEqual(body, { uuid: `challenge-${changes}`, answer: '123456' });
+    return passwordChangeRequired;
   });
 
-  await startLogin(host);
+  await startLogin(host, { revealPassword: true });
+  await submitMfaCode(host);
+  await submitReplacement(host);
   await until(() => assert.ok(button('Verify & Continue', host)));
-  await enter(host.querySelector('input[placeholder="123456"]'), '123456');
-  await click('Verify & Continue', host);
-  await until(() => {
-    assert.equal(getButton('Sign In', host).disabled, false);
-    assert.match(alertText(host), /Profile service unavailable/);
-  });
-  assert.equal(button('Verify & Continue', host), undefined);
-  assert.equal(requests.filter(({ url }) => url === 'oauth2?me=true').length, 1);
-
-  await startLogin(host);
+  assert.equal(mfaCodeInput(host).value, '');
+  await submitMfaCode(host);
+  await submitReplacement(host, secondReplacement);
   await until(() => assert.ok(button('Verify & Continue', host)));
-  assert.equal(host.querySelector('input[placeholder="123456"]').value, '');
-  assert.equal(alertText(host), '');
-  assert.equal(challengeCount, 2);
+  assert.equal(mfaCodeInput(host).value, '');
+  assert.deepEqual(requests.filter(({ body }) => body?.newPassword).map(({ body }) => body), [
+    { userId: operator.email, password: originalPassword, newPassword: replacement },
+    { userId: operator.email, password: replacement, newPassword: secondReplacement },
+  ]);
 });
 
 async function mountUsers(t, actor, target = managedUser, respondToWrite) {
