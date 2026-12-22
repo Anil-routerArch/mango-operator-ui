@@ -204,6 +204,64 @@ test('pending email verification renders its sign-in guidance', async (t) => {
   assert.equal(button('Change password', host), undefined);
 });
 
+test('retrying an unavailable password policy restores client-side validation', async (t) => {
+  let policyAvailable = false;
+  const { host, requests } = await mount(t, LoginPage, ({ url }) => {
+    if (url === 'oauth2?requirements=true') {
+      return policyAvailable
+        ? { data: { passwordPattern: '^.{16,}$' } }
+        : { status: 503, data: { ErrorDescription: 'Policy service unavailable.' } };
+    }
+    assert.equal(url, 'oauth2');
+    return { status: 403, data: { ErrorCode: 1, ErrorDescription: '1: Password change required.' } };
+  });
+
+  await startLogin(host);
+  await until(() => assert.match(host.querySelector('[role=status]')?.textContent ?? '', /Password policy is unavailable/));
+  const policyRequests = () => requests.filter(({ url }) => url === 'oauth2?requirements=true').length;
+  const requestsBeforeRetry = policyRequests();
+  assert.ok(requestsBeforeRetry > 0);
+  policyAvailable = true;
+  await click('Retry', host);
+  await until(() => {
+    assert.ok([...host.querySelectorAll('a')].some((link) => link.textContent === 'Password policy'));
+    assert.equal(button('Retry', host), undefined);
+  });
+  assert.equal(policyRequests(), requestsBeforeRetry + 1);
+
+  const [password, confirmation] = host.querySelectorAll('input[autocomplete=new-password]');
+  await enter(password, replacement);
+  await enter(confirmation, replacement);
+  await click('Change password', host);
+  assert.match(alertText(host), /meets the password policy/);
+  assert.equal(requests.filter(({ url }) => url === 'oauth2').length, 1);
+});
+
+test('a password change timeout returns to sign-in and explains how to recover', async (t) => {
+  const { host, requests } = await mount(t, LoginPage, ({ url, body }) => {
+    if (url === 'oauth2?requirements=true') return { data: { passwordPattern: '^.{12,}$' } };
+    assert.equal(url, 'oauth2');
+    if (body.newPassword) throw new AxiosError('Request timed out', AxiosError.ECONNABORTED);
+    return { status: 403, data: { ErrorCode: 1, ErrorDescription: '1: Password change required.' } };
+  });
+
+  await startLogin(host);
+  await until(() => assert.equal(getButton('Change password', host).disabled, false));
+  const [password, confirmation] = host.querySelectorAll('input[autocomplete=new-password]');
+  await enter(password, replacement);
+  await enter(confirmation, replacement);
+  await click('Change password', host);
+  await until(() => {
+    assert.equal(getButton('Sign In', host).disabled, false);
+    assert.match(alertText(host), /Unable to confirm whether your password was changed/);
+    assert.match(alertText(host), /signing in with your new password; if that fails, sign in with your previous password/);
+  });
+  assert.equal(button('Change password', host), undefined);
+  assert.equal(host.querySelector('input[type=text]').value, operator.email);
+  assert.equal(host.querySelector('input[type=password]').value, '');
+  assert.equal(requests.filter(({ body }) => body?.newPassword).length, 1);
+});
+
 test('MFA rejection leaves the code form available and Back to sign in clears the password', async (t) => {
   const { host } = await mount(t, LoginPage, ({ url, body }) => {
     if (url === 'oauth2') return { data: { uuid: 'challenge', method: 'authenticator' } };
@@ -224,6 +282,40 @@ test('MFA rejection leaves the code form available and Back to sign in clears th
   assert.equal(alertText(host), '');
 });
 
+test('a profile fetch failure after MFA returns to sign-in for a new challenge', async (t) => {
+  let challengeCount = 0;
+  const { host, requests } = await mount(t, LoginPage, ({ url, body }) => {
+    if (url === 'oauth2') {
+      challengeCount++;
+      return { data: { uuid: `challenge-${challengeCount}`, method: 'authenticator' } };
+    }
+    if (url === 'oauth2?completeMFAChallenge=true') {
+      assert.deepEqual(body, { uuid: 'challenge-1', answer: '123456' });
+      return { data: { access_token: 'test-token' } };
+    }
+    if (url === 'systemEndpoints') return { data: { endpoints: [] } };
+    assert.equal(url, 'oauth2?me=true');
+    return { status: 503, data: { ErrorDescription: 'Profile service unavailable.' } };
+  });
+
+  await startLogin(host);
+  await until(() => assert.ok(button('Verify & Continue', host)));
+  await enter(host.querySelector('input[placeholder="123456"]'), '123456');
+  await click('Verify & Continue', host);
+  await until(() => {
+    assert.equal(getButton('Sign In', host).disabled, false);
+    assert.match(alertText(host), /Profile service unavailable/);
+  });
+  assert.equal(button('Verify & Continue', host), undefined);
+  assert.equal(requests.filter(({ url }) => url === 'oauth2?me=true').length, 1);
+
+  await startLogin(host);
+  await until(() => assert.ok(button('Verify & Continue', host)));
+  assert.equal(host.querySelector('input[placeholder="123456"]').value, '');
+  assert.equal(alertText(host), '');
+  assert.equal(challengeCount, 2);
+});
+
 async function mountUsers(t, actor, target = managedUser, respondToWrite) {
   const app = await mount(t, UsersPage, (request) => {
     if (request.url.startsWith('users?')) return { data: { users: [target] } };
@@ -241,6 +333,7 @@ for (const { description, actor, target, visible } of [
   { description: 'ROOT managing another account', actor: { ...operator, userRole: 'root' }, visible: true },
   { description: 'ADMIN managing a non-ROOT account they created', actor: operator, visible: true },
   { description: 'ADMIN viewing someone else’s account', actor: operator, target: { ...managedUser, createdBy: 'other-admin' }, visible: false },
+  { description: 'ADMIN viewing an account with no recorded creator', actor: operator, target: { ...managedUser, createdBy: undefined }, visible: false },
   { description: 'ADMIN viewing a ROOT account', actor: operator, target: { ...managedUser, userRole: 'root' }, visible: false },
   { description: 'CSR viewing an account', actor: { ...operator, userRole: 'csr' }, visible: false },
   { description: 'ROOT viewing their own account', actor: { ...operator, userRole: 'root' }, target: { ...operator, userRole: 'root' }, visible: false },
@@ -251,15 +344,20 @@ for (const { description, actor, target, visible } of [
   });
 }
 
-async function getResetMfaItem() {
+async function openUserActions() {
   await click('User actions');
   return until(() => {
-    const activeMenu = window.document.querySelector('[role=menu][data-state=open]');
-    const element = [...(activeMenu?.querySelectorAll('[role=menuitem]') ?? [])]
-      .find((node) => node.textContent.trim() === 'Reset MFA');
-    assert.ok(element, 'Expected Reset MFA in the open menu');
-    return element;
+    const menu = window.document.querySelector('[role=menu][data-state=open]');
+    assert.ok(menu, 'Expected the user actions menu to open');
+    return menu;
   });
+}
+
+async function getResetMfaItem() {
+  const menu = await openUserActions();
+  const item = [...menu.querySelectorAll('[role=menuitem]')].find((node) => node.textContent.trim() === 'Reset MFA');
+  assert.ok(item, 'Expected Reset MFA in the open menu');
+  return item;
 }
 
 async function openResetMfa() {
@@ -295,6 +393,22 @@ for (const { description, info, enabled } of [
   });
 }
 
+for (const { state, flags, label } of [
+  { state: 'pending verification', flags: { waitingForEmailCheck: true }, label: 'Resend verification email' },
+  { state: 'unverified without a pending flag', flags: { validated: false }, label: 'Resend verification email' },
+  { state: 'verified', flags: { validated: true }, label: 'Re-validate email' },
+  { state: 'unknown', flags: { validated: undefined }, label: 'Send verification email' },
+]) {
+  test(`the email verification action matches the ${state} state`, async (t) => {
+    await mountUsers(t, operator, { ...managedUser, ...flags });
+    const menu = await openUserActions();
+    const emailActions = [...menu.querySelectorAll('[role=menuitem]')]
+      .map((item) => item.textContent.trim())
+      .filter((text) => ['Resend verification email', 'Re-validate email', 'Send verification email'].includes(text));
+    assert.deepEqual(emailActions, [label]);
+  });
+}
+
 test('cancelling Reset MFA closes the confirmation without a write', async (t) => {
   const { requests } = await mountUsers(t, operator);
   const confirmation = await openResetMfa();
@@ -302,6 +416,55 @@ test('cancelling Reset MFA closes the confirmation without a write', async (t) =
   await click('Cancel', confirmation);
   await until(() => assert.equal(dialog(), null));
   assert.equal(requests.filter(({ method }) => method === 'put').length, 0);
+});
+
+test('Escape cancels Reset MFA and restores focus to the actions button', async (t) => {
+  const { host, requests } = await mountUsers(t, operator);
+  const trigger = getButton('User actions', host);
+  const confirmation = await openResetMfa();
+  const cancel = getButton('Cancel', confirmation);
+  await until(() => assert.equal(window.document.activeElement, cancel));
+  await act(async () => {
+    cancel.dispatchEvent(new window.KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', bubbles: true, cancelable: true,
+    }));
+  });
+  await until(() => {
+    assert.equal(dialog(), null);
+    assert.equal(window.document.activeElement, trigger);
+  });
+  assert.equal(requests.filter(({ method }) => method === 'put').length, 0);
+});
+
+test('successful Reset MFA refreshes the user directory and disables another reset', async (t) => {
+  let target = {
+    ...managedUser,
+    userTypeProprietaryInfo: { ...managedUser.userTypeProprietaryInfo, mobiles: [{ number: '+12025550123' }] },
+  };
+  const { host, requests } = await mount(t, UsersPage, ({ url, method }) => {
+    if (method === 'get' && url.startsWith('users?')) return { data: { users: [target] } };
+    assert.equal(method, 'put');
+    assert.equal(url, 'user/managed');
+    target = { ...target, userTypeProprietaryInfo: { mfa: { enabled: false }, mobiles: [] } };
+    return { data: target };
+  }, { actor: operator, target });
+  const mfaCount = () => [...host.querySelectorAll('p')].find((node) => node.textContent === 'MFA Enabled')
+    ?.nextElementSibling?.textContent;
+
+  await until(() => assert.equal(mfaCount(), '1 of 1'));
+  const confirmation = await openResetMfa();
+  await click('Reset MFA', confirmation);
+  await until(() => {
+    assert.equal(dialog(), null);
+    assert.match(window.document.body.textContent, /MFA reset\./);
+    assert.equal(mfaCount(), '0 of 1');
+  });
+  assert.deepEqual(requests.filter(({ method }) => method === 'put'), [{
+    url: 'user/managed', method: 'put', params: { resetMFA: true }, body: {},
+  }]);
+  const writeIndex = requests.findIndex(({ method }) => method === 'put');
+  assert.ok(requests.slice(writeIndex + 1).some(({ method, url }) => method === 'get' && url.startsWith('users?')));
+  assert.equal((await getResetMfaItem()).getAttribute('aria-disabled'), 'true');
 });
 
 test('Reset MFA blocks a second confirmation while the request is pending and shows a denial', async (t) => {
