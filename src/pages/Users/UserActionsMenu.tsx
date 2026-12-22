@@ -19,6 +19,8 @@ export function UserActionsMenu({ user }: { user: User }) {
 
   const emailPending = user.waitingForEmailCheck ?? (user.validated === false);
   const suspensionAction = user.suspended ? 'activate' : 'suspend';
+  const mfaInfo = user.userTypeProprietaryInfo;
+  const canResetMfa = Boolean(mfaInfo?.mfa?.enabled || mfaInfo?.mfa?.method || mfaInfo?.mobiles?.length);
   const actions = {
     activate: {
       label: 'Activate',
@@ -49,9 +51,11 @@ export function UserActionsMenu({ user }: { user: User }) {
     },
   };
   const actionDetails = selectedAction ? actions[selectedAction] : null;
+  const isResetMfa = selectedAction === 'reset-mfa';
+  const resetUnavailable = isResetMfa && !canResetMfa;
 
   const confirm = async () => {
-    if (!selectedAction || isPending) return;
+    if (!selectedAction || isPending || resetUnavailable) return;
 
     try {
       if (selectedAction === 'suspend' || selectedAction === 'activate') {
@@ -93,7 +97,7 @@ export function UserActionsMenu({ user }: { user: User }) {
               <Menu.Item value="verify-email" onSelect={() => setSelectedAction('verify-email')}>
                 {actions['verify-email'].label}
               </Menu.Item>
-              <Menu.Item value="reset-mfa" onSelect={() => setSelectedAction('reset-mfa')}>
+              <Menu.Item value="reset-mfa" disabled={!canResetMfa} onSelect={() => setSelectedAction('reset-mfa')}>
                 {actions['reset-mfa'].label}
               </Menu.Item>
               <Menu.Item value="reset-password" onSelect={() => setSelectedAction('reset-password')}>
@@ -125,11 +129,15 @@ export function UserActionsMenu({ user }: { user: User }) {
                   <Button ref={cancelRef} variant="outline" disabled={isPending}>Cancel</Button>
                 </Dialog.ActionTrigger>
                 <Button
+                  key={selectedAction}
                   onClick={confirm}
                   loading={isPending}
-                  bg={themeColors.brand.primary}
-                  color={themeColors.text.inverse}
-                  _hover={{ bg: themeColors.brand.primaryHover }}
+                  disabled={resetUnavailable}
+                  {...(isResetMfa ? { colorPalette: 'red' } : {
+                    bg: themeColors.brand.primary,
+                    color: themeColors.text.inverse,
+                    _hover: { bg: themeColors.brand.primaryHover },
+                  })}
                 >
                   {actionDetails?.label}
                 </Button>
