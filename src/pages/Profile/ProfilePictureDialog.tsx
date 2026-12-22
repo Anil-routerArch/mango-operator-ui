@@ -26,12 +26,13 @@ export function ProfilePictureDialog({ user, onClose, onSaved }: {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    setError('');
+    setRemove(false);
     if (!file.type.startsWith('image/') || file.size === 0) {
+      setPicture(null);
       setError('Choose an image file.');
       return;
     }
-    setError('');
-    setRemove(false);
     setPicture({ file, preview: URL.createObjectURL(file) });
   };
 

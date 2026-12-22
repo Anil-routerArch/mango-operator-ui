@@ -65,6 +65,8 @@ async function mountProfileViews(t, load, children) {
     HTMLElement: window.HTMLElement,
     Element: window.Element,
     Node: window.Node,
+    FormData: window.FormData,
+    navigator: window.navigator,
     MutationObserver: window.MutationObserver,
     ResizeObserver: window.ResizeObserver,
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
@@ -93,8 +95,60 @@ async function mountProfileViews(t, load, children) {
   return window.document;
 }
 
+test('Profile Retry waits for a pending save and then shows the confirmed profile', async (t) => {
+  const { axiosSec, user, load } = setup(t, 'admin');
+  const { ProfilePage } = load('pages/Profile/ProfilePage');
+  const { toaster } = load('components/ui/toaster');
+  const notices = [];
+  t.mock.method(toaster, 'success', ({ title }) => { notices.push(title); });
+  const write = deferred();
+  const retry = deferred();
+  const updated = { ...user, name: 'Renamed operator', userTypeProprietaryInfo: { mfa: { enabled: true, method: 'email' } } };
+  const requests = [];
+  axiosSec.defaults.adapter = async (config) => {
+    requests.push([config.method, config.url]);
+    if (config.url === 'apiKey/signed-in') return { status: 200, data: { apiKeys: [] }, config };
+    if (config.method === 'put') {
+      assert.equal(config.url, 'user/signed-in');
+      assert.deepEqual(JSON.parse(config.data), { name: updated.name, description: '' });
+      await write.promise;
+    } else {
+      assert.equal(config.url, 'oauth2?me=true');
+      if (requests.filter(([, url]) => url === 'oauth2?me=true').length === 1) {
+        throw new AxiosError('Profile unavailable', AxiosError.ERR_BAD_RESPONSE, config, null, { status: 503, config });
+      }
+      await retry.promise;
+    }
+    return { status: 200, data: updated, config };
+  };
+
+  const document = await mountProfileViews(t, load, h(ProfilePage));
+  const getRetry = () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry');
+  await act(async () => { document.querySelector('button[aria-label="Edit personal information"]').click(); });
+  const nameInput = document.querySelector('input[name="name"]');
+  await act(async () => {
+    nameInput.value = updated.name;
+    nameInput.form.requestSubmit();
+  });
+  assert.equal(requests.filter(([method]) => method === 'put').length, 1);
+  await act(async () => { getRetry().click(); });
+  assert.equal(requests.filter(([, url]) => url === 'oauth2?me=true').length, 1);
+  assert.match(document.querySelector('[role="status"]').textContent, /Loading profile/);
+
+  await act(async () => { write.resolve(); });
+  assert.equal(requests.filter(([, url]) => url === 'oauth2?me=true').length, 2);
+  assert.match(document.querySelector('header').textContent, /Renamed operator/);
+  assert.match(document.querySelector('[role="status"]').textContent, /Loading profile/);
+  await act(async () => { retry.resolve(); });
+  assert.equal(getRetry(), undefined);
+  assert.match(document.querySelector('header').textContent, /Renamed operator/);
+  assert.ok(document.querySelector('button[aria-label="Deactivate Email MFA"]'));
+  assert.deepEqual(notices, ['Profile updated.']);
+});
+
 test('profile saves finish in order and a stale GET cannot roll back the header or MFA badge', async (t) => {
   const { axiosSec, user, useAuthStore, profile, mfa, load } = setup(t, 'admin');
+  const { ProfilePage } = load('pages/Profile/ProfilePage');
   const oldReadStarted = deferred();
   const oldRead = deferred();
   const nameWriteStarted = deferred();
@@ -108,6 +162,7 @@ test('profile saves finish in order and a stale GET cannot roll back the header 
   const requests = [];
   let readCount = 0;
   axiosSec.defaults.adapter = async (config) => {
+    if (config.url === 'apiKey/signed-in') return { status: 200, data: { apiKeys: [] }, config };
     requests.push([config.method, config.url]);
     if (config.method === 'get') {
       readCount++;
@@ -128,31 +183,32 @@ test('profile saves finish in order and a stale GET cannot roll back the header 
 
   const refresh = useAuthStore.getState().fetchProfile();
   await oldReadStarted.promise;
-  const overlappingRefresh = useAuthStore.getState().fetchProfile();
+  const document = await mountProfileViews(t, load, h(ProfilePage));
+  assert.match(document.querySelector('[role="status"]').textContent, /Loading profile/);
   const nameSave = profile.updateOwnProfile({ name: renamed.name, description: '' });
   await nameWriteStarted.promise;
   const mfaSave = mfa.updateOwnMfa({ method: 'email' });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(requests, [['get', 'oauth2?me=true'], ['put', 'user/signed-in']]);
 
-  nameWrite.resolve();
-  assert.deepEqual(await nameSave, renamed);
-  assert.deepEqual(await mfaSave, latest);
+  await act(async () => {
+    nameWrite.resolve();
+    assert.deepEqual(await nameSave, renamed);
+    assert.deepEqual(await mfaSave, latest);
+  });
   assert.deepEqual(requests, [
     ['get', 'oauth2?me=true'], ['put', 'user/signed-in'], ['put', 'user/signed-in'],
   ]);
-  assert.deepEqual(await useAuthStore.getState().fetchProfile(), latest);
-  oldRead.resolve();
-  assert.deepEqual(await refresh, latest);
-  assert.deepEqual(await overlappingRefresh, latest);
+  await act(async () => { assert.deepEqual(await useAuthStore.getState().fetchProfile(), latest); });
+  assert.match(document.querySelector('header').textContent, /Updated operator/);
+  await act(async () => {
+    oldRead.resolve();
+    assert.deepEqual(await refresh, latest);
+  });
   assert.equal(readCount, 2);
-
-  const { Header } = load('layout/Header');
-  const { ProfileMfaSettings } = load('pages/Profile/ProfileMfaSettings');
-  const document = await mountProfileViews(t, load, h('div', null,
-    h(Header), h(ProfileMfaSettings, { user: useAuthStore.getState().user })));
   assert.match(document.querySelector('header').textContent, /Updated operator/);
   assert.ok(document.querySelector('button[aria-label="Deactivate Email MFA"]'));
+  assert.doesNotMatch(document.body.textContent, /Could not load your latest profile|Loading profile/);
 });
 
 test('MFA confirmation checks the returned method, enabled state and primary SMS number', () => {
@@ -224,8 +280,13 @@ for (const { scenario, disable, response, expected, error } of [
     if (error) {
       assert.equal(document.querySelector('[role="alert"]').textContent, error);
       assert.ok(document.querySelector('[role="dialog"] form'));
-    } else if (response) {
-      assert.deepEqual(useAuthStore.getState().user.userTypeProprietaryInfo.mfa, response);
+    } else {
+      assert.equal(document.querySelector('[role="dialog"] form'), null);
+      if (response) assert.deepEqual(useAuthStore.getState().user.userTypeProprietaryInfo.mfa, response);
+      if (response?.method === 'authenticator') {
+        assert.ok(document.querySelector('button[aria-label="Deactivate Authenticator app MFA"]'));
+        assert.ok(document.querySelector('button[aria-label="Activate Email MFA"]'));
+      }
     }
   });
 }
@@ -340,6 +401,63 @@ test('avatar changes refresh the session and invalidate the avatar even when its
   assert.equal(useAuthStore.getState().user.avatar, '');
 });
 
+test('invalid avatar selections discard pending changes while picker cancellation preserves them', async (t) => {
+  const { axiosSec, queryClient, user, load } = setup(t, 'csr');
+  const { QueryClientProvider } = require('@tanstack/react-query');
+  const { ProfilePictureDialog } = load('pages/Profile/ProfilePictureDialog');
+  const requests = [];
+  axiosSec.defaults.adapter = async (config) => {
+    requests.push(config.method);
+    return { status: 200, data: {}, config };
+  };
+  const key = ['avatar', user.id, '1'];
+  queryClient.setQueryData(key, '/current-avatar.png');
+  const avatarQuery = queryClient.getQueryCache().find({ queryKey: key });
+  const document = await mountProfileViews(t, load, h(QueryClientProvider, { client: queryClient },
+    h(ProfilePictureDialog, { user: { ...user, avatar: '1' }, onClose: () => {}, onSaved: () => {} })));
+  t.after(() => avatarQuery.destroy());
+  const input = document.querySelector('input[type="file"]');
+  const getButton = (label) => [...document.querySelectorAll('button')].find((button) => button.textContent === label);
+  const save = getButton('Save');
+  const valid = new File(['image fixture'], 'picture.png', { type: 'image/png' });
+  const wrongType = new File(['text fixture'], 'picture.txt', { type: 'text/plain' });
+  const emptyImage = new File([], 'empty.png', { type: 'image/png' });
+  const preview = () => document.querySelector('img[alt="Selected profile picture"]');
+  const choose = (files) => act(async () => {
+    input.files = files;
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  });
+
+  await choose([valid]);
+  assert.equal(save.disabled, false);
+  const initialPreview = preview().src;
+  await choose([]);
+  assert.equal(preview().src, initialPreview);
+  assert.equal(save.disabled, false);
+
+  await choose([wrongType]);
+  assert.equal(preview(), null);
+  assert.equal(save.disabled, true);
+  assert.match(document.querySelector('[role="alert"]').textContent, /Choose an image file/);
+  await act(async () => { save.click(); });
+
+  await act(async () => { getButton('Remove profile picture').click(); });
+  assert.equal(save.disabled, false);
+  await choose([]);
+  assert.equal(save.disabled, false);
+  await choose([emptyImage]);
+  assert.equal(save.disabled, true);
+  assert.ok(getButton('Remove profile picture'));
+  assert.match(document.querySelector('[role="alert"]').textContent, /Choose an image file/);
+  await act(async () => { save.click(); });
+
+  await choose([valid]);
+  assert.ok(preview());
+  assert.equal(save.disabled, false);
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  assert.deepEqual(requests, []);
+});
+
 test('an unauthenticated write is blocked and an OWSEC denial does not refresh the profile', async (t) => {
   const { axiosSec, session, useAuthStore, profile } = setup(t, 'csr');
   let calls = 0;
@@ -416,6 +534,84 @@ test('API key create, description update, and revoke match the OWSEC contract', 
     ['delete', { keyUuid: 'test-key' }, undefined],
   ]);
 });
+
+for (const { method, label, notice } of [
+  { method: 'post', label: 'Create API key', notice: 'API key created.' },
+  { method: 'put', label: 'Edit description for Deploy', notice: 'API key description updated.' },
+  { method: 'delete', label: 'Revoke API key Deploy', notice: 'API key revoked.' },
+]) {
+  test(`after API key ${label.toLowerCase()}, a failed list refresh is recoverable without repeating the write`, async (t) => {
+    const { axiosSec, user, load } = setup(t, 'admin');
+    const { ProfileApiKeys } = load('pages/Profile/ProfileApiKeys');
+    const { toaster } = load('components/ui/toaster');
+    const notifications = [];
+    t.mock.method(toaster, 'success', ({ title }) => { notifications.push(title); });
+    const listing = deferred();
+    const existing = { id: 'old-key', userUuid: user.id, name: 'Deploy', description: 'Old description',
+      expiresOn: 1_900_000_000, lastUse: 0, apiKey: 'old-fixture-value' };
+    const created = { ...existing, id: 'new-key', name: 'Rollout', apiKey: 'new-fixture-value' };
+    const updated = { ...existing, description: 'Updated description' };
+    const listError = 'API key list is temporarily unavailable.';
+    const methods = [];
+    let readCount = 0;
+    axiosSec.defaults.adapter = async (config) => {
+      assert.equal(config.url, 'apiKey/signed-in');
+      methods.push(config.method);
+      if (config.method === 'get') {
+        readCount++;
+        if (readCount === 2) {
+          await listing.promise;
+          throw new AxiosError('List refresh failed', AxiosError.ERR_BAD_RESPONSE, config, null, {
+            status: 503, data: { ErrorDescription: listError }, config,
+          });
+        }
+        const apiKeys = readCount === 1 ? [existing]
+          : method === 'post' ? [existing, created] : method === 'put' ? [updated] : [];
+        return { config, status: 200, data: { apiKeys } };
+      }
+      assert.equal(config.method, method);
+      return { config, status: 200, data: method === 'post' ? created : {} };
+    };
+
+    const document = await mountProfileViews(t, load, h(ProfileApiKeys));
+    const refresh = document.querySelector('button[aria-label="Refresh API keys"]');
+    await act(async () => { document.querySelector(`button[aria-label="${label}"]`).click(); });
+    const form = document.querySelector('[role="dialog"] form, [role="alertdialog"] form');
+    assert.ok(form);
+    if (method === 'post') form.elements.namedItem('name').value = created.name;
+    if (method === 'put') form.elements.namedItem('description').value = updated.description;
+    await act(async () => { form.requestSubmit(); });
+    assert.deepEqual(methods, ['get', method, 'get']);
+    assert.deepEqual(notifications, [notice]);
+    assert.equal(refresh.disabled, true);
+    assert.match(document.querySelector('[role="status"]').textContent, /Loading API keys/);
+
+    await act(async () => { listing.resolve(); });
+    assert.equal(document.querySelector('[role="alert"]').textContent, listError);
+    assert.equal(refresh.disabled, false);
+    assert.deepEqual(notifications, [notice]);
+
+    if (method === 'post') {
+      const dialog = document.querySelector('[role="dialog"]');
+      const copy = [...dialog.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Copy API key');
+      const clipboard = t.mock.method(document.defaultView.navigator.clipboard, 'writeText', async () => {});
+      assert.equal(dialog.querySelector('code').textContent, created.apiKey);
+      await act(async () => { copy.click(); });
+      assert.deepEqual(clipboard.mock.calls.map(({ arguments: args }) => args), [[created.apiKey]]);
+      assert.deepEqual(methods, ['get', method, 'get']);
+      const close = [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Close');
+      await act(async () => { close.click(); });
+    } else {
+      assert.equal(document.querySelector('[role="dialog"] form, [role="alertdialog"] form'), null);
+    }
+
+    await act(async () => { refresh.click(); });
+    assert.deepEqual(methods, ['get', method, 'get', 'get']);
+    assert.equal(document.querySelector('[role="alert"]'), null);
+    assert.match(document.body.textContent, method === 'post' ? /Rollout/
+      : method === 'put' ? /Updated description/ : /No API keys found/);
+  });
+}
 
 test('authenticator setup reads OWSEC’s QR and follows its verification stages before enabling MFA', async (t) => {
   const { axiosSec, mfa, user, useAuthStore } = setup(t, 'csr');
