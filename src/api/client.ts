@@ -1,6 +1,6 @@
 import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import { AUTH_EXPIRED_TOKEN_CODE, AUTH_INVALID_TOKEN_CODE, DEFAULT_TIMEOUT_MS } from './constants';
-import { clearAuthenticatedQueryCache, clearCacheAfterResourceDenial } from './queryClient';
+import { clearAuthenticatedQueryCache, type ResourceRequestConfig } from './queryClient';
 import type { QueryKey } from '@tanstack/react-query';
 
 declare global {
@@ -78,15 +78,12 @@ export const axiosMdu: AxiosInstance = axios.create({
 type DashboardRequestConfig = AxiosRequestConfig & { dashboardHandlesDenial: true };
 export const dashboardRequestConfig: DashboardRequestConfig = { dashboardHandlesDenial: true };
 
-type ResourceRequestConfig = AxiosRequestConfig & { resourceQueryKey: QueryKey };
 export const resourceRequestConfig = (resourceQueryKey: QueryKey, signal: AbortSignal): ResourceRequestConfig =>
   ({ resourceQueryKey, signal });
 
 const clearAfterDenial = (error: AxiosError) => {
-  const resourceQueryKey = (error.config as ResourceRequestConfig | undefined)?.resourceQueryKey;
-  if (resourceQueryKey) {
-    clearCacheAfterResourceDenial(resourceQueryKey);
-  } else {
+  // Scoped queries clear protected data after React Query records their denial.
+  if (!(error.config as ResourceRequestConfig | undefined)?.resourceQueryKey) {
     clearAuthenticatedQueryCache((error.config as DashboardRequestConfig | undefined)?.dashboardHandlesDenial);
   }
 };

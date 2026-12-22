@@ -37,12 +37,13 @@ const { output } = await build({
 const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
-const { DeviceWorkspace, CreateDeviceDialog, PropertiesPage, axiosProv, axiosMdu, axiosFms, queryClient, system, setApiToken } =
+const { DeviceWorkspace, CreateDeviceDialog, PropertiesPage, axiosProv, axiosMdu, axiosFms, queryClient,
+  resourceRequestConfig, system, setApiToken } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { ChakraProvider } = await import('@chakra-ui/react');
-const { QueryClientProvider } = await import('@tanstack/react-query');
+const { QueryClientProvider, useQuery } = await import('@tanstack/react-query');
 const { MemoryRouter, Route, Routes } = await import('react-router-dom');
 
 const serial = 'aabbccddeeff';
@@ -116,6 +117,112 @@ async function mount(t, component, respond, route = '/') {
   });
   return { requests };
 }
+
+function deferredResponse() {
+  let resolve;
+  const promise = new Promise((finish) => { resolve = finish; });
+  return { promise, resolve };
+}
+
+function ObservedResource({ name, client, refetchOnMount = true }) {
+  const { data, error } = useQuery({
+    queryKey: [name],
+    queryFn: ({ queryKey, signal }) => client.get(name, resourceRequestConfig(queryKey, signal))
+      .then((response) => response.data),
+    retry: false,
+    refetchOnMount,
+  });
+  return h('section', { 'aria-label': name },
+    error ? h('p', { role: 'alert' }, error.response?.data?.message ?? error.message)
+      : data ?? h('p', { role: 'status' }, 'Loading'));
+}
+
+const resourceView = (name) => window.document.querySelector(`section[aria-label="${name}"]`);
+
+test('a resource denial preserves another pending request and revalidates previously authorized data', async (t) => {
+  const denial = deferredResponse();
+  const pending = deferredResponse();
+  const staleRefetch = deferredResponse();
+  const revalidation = deferredResponse();
+  queryClient.setQueryData(['denied'], 'Previously authorized denied resource');
+  queryClient.setQueryData(['warm'], 'Previously authorized data');
+  queryClient.setQueryData(['inactive'], 'Previously authorized inactive data');
+  let warmRequests = 0;
+  const { requests } = await mount(t, h('div', null,
+    h(ObservedResource, { name: 'denied', client: axiosProv, refetchOnMount: 'always' }),
+    h(ObservedResource, { name: 'pending', client: axiosMdu }),
+    h(ObservedResource, { name: 'warm', client: axiosMdu, refetchOnMount: 'always' })),
+  ({ url, signal }) => {
+    if (url === 'denied') return denial.promise;
+    if (url === 'pending') return pending.promise;
+    assert.equal(url, 'warm');
+    warmRequests++;
+    if (warmRequests === 1) {
+      signal.addEventListener('abort', () => staleRefetch.resolve({ data: 'Discarded response' }), { once: true });
+      return staleRefetch.promise;
+    }
+    return revalidation.promise;
+  });
+
+  await until(() => assert.equal(requests.length, 3));
+  assert.match(resourceView('warm').textContent, /Previously authorized data/);
+  await act(async () => { denial.resolve({ status: 403, data: { message: 'Inventory denied' } }); });
+  await until(() => assert.match(resourceView('denied').querySelector('[role=alert]')?.textContent ?? '', /Inventory denied/));
+  assert.equal(requests.find(({ url }) => url === 'pending').signal.aborted, false);
+  assert.equal(requests.find(({ url }) => url === 'warm').signal.aborted, true);
+  assert.equal(queryClient.getQueryData(['denied']), undefined);
+  assert.equal(queryClient.getQueryData(['inactive']), undefined);
+  assert.equal(queryClient.getQueryData(['warm']), undefined);
+  assert.equal(resourceView('warm').textContent, 'Loading');
+
+  await act(async () => {
+    pending.resolve({ data: 'Authorized device' });
+    revalidation.resolve({ data: 'Revalidated data' });
+  });
+  await until(() => {
+    assert.equal(resourceView('pending').textContent, 'Authorized device');
+    assert.equal(resourceView('warm').textContent, 'Revalidated data');
+  });
+  assert.equal(warmRequests, 2);
+});
+
+test('two simultaneous denials preserve both resource error states', async (t) => {
+  const first = deferredResponse();
+  const second = deferredResponse();
+  const { requests } = await mount(t, h('div', null,
+    h(ObservedResource, { name: 'first', client: axiosProv }),
+    h(ObservedResource, { name: 'second', client: axiosMdu })),
+  ({ url }) => url === 'first' ? first.promise : second.promise);
+
+  await until(() => assert.equal(requests.length, 2));
+  await act(async () => {
+    first.resolve({ status: 403, data: { message: 'Device access denied' } });
+    second.resolve({ status: 403, data: { message: 'Scope access denied' } });
+  });
+  await until(() => {
+    assert.equal(resourceView('first').querySelector('[role=alert]')?.textContent, 'Device access denied');
+    assert.equal(resourceView('second').querySelector('[role=alert]')?.textContent, 'Scope access denied');
+  });
+  assert.equal(queryClient.getQueryState(['first']).status, 'error');
+  assert.equal(queryClient.getQueryState(['second']).status, 'error');
+  assert.equal(requests.length, 2);
+});
+
+test('a denial from a removed query cannot clear the replacement query or another cache entry', (t) => {
+  t.after(() => queryClient.clear());
+  const key = ['scoped'];
+  queryClient.setQueryData(key, 'Old session data');
+  const cache = queryClient.getQueryCache();
+  const original = cache.find({ queryKey: key });
+  queryClient.removeQueries({ queryKey: key });
+  queryClient.setQueryData(key, 'Replacement data');
+  queryClient.setQueryData(['unrelated'], 'Other data');
+  const config = { ...resourceRequestConfig(key, new AbortController().signal), headers: {} };
+  const error = new AxiosError('Access denied', AxiosError.ERR_BAD_REQUEST, config, null, { status: 403, config });
+  cache.config.onError(error, original);
+  assert.equal(queryClient.getQueryData(key), 'Replacement data');
+  assert.equal(queryClient.getQueryData(['unrelated']), 'Other data');
+});
 
 test('device workspace renders the backend denial without waiting for gateway telemetry', async (t) => {
   let cancelTelemetry;

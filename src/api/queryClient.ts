@@ -1,7 +1,18 @@
-import { QueryClient, type QueryKey } from '@tanstack/react-query';
+import { QueryCache, QueryClient, notifyManager, type Query, type QueryKey } from '@tanstack/react-query';
+import { isAxiosError, type AxiosRequestConfig } from 'axios';
+
+export type ResourceRequestConfig = AxiosRequestConfig & { resourceQueryKey: QueryKey };
 
 // QueryClient configuration matching OpenWiFi standards
 export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError(error, owner) {
+      if (isAxiosError(error) && error.response?.status === 403 &&
+        (error.config as ResourceRequestConfig | undefined)?.resourceQueryKey) {
+        clearCacheAfterResourceDenial(owner);
+      }
+    },
+  }),
   defaultOptions: {
     queries: {
       retry: 1,
@@ -27,12 +38,43 @@ export const clearAuthenticatedQueryCache = (preserveDashboard = false): void =>
   }
 };
 
-export const clearCacheAfterResourceDenial = (queryKey: QueryKey) => {
-  const owner = queryClient.getQueryCache().find({ queryKey, exact: true });
-  // Keep the request's observer alive long enough to receive the denial.
-  // A background refetch may still have the previously authorized response.
-  owner?.setState({ data: undefined, dataUpdatedAt: 0, isInvalidated: true });
-  queryClient.removeQueries({ predicate: (query) => query !== owner });
-  queryClient.getMutationCache().clear();
-};
+function clearCacheAfterResourceDenial(owner: Query<unknown, unknown, unknown>) {
+  const cache = queryClient.getQueryCache();
+  if (cache.get(owner.queryHash) !== owner) return;
+
+  notifyManager.batch(() => {
+    // The query has already received its 403. Keep that error and discard any
+    // previously authorized response from a background refetch.
+    owner.setState({ data: undefined, dataUpdatedAt: 0, isInvalidated: true });
+    const revalidate = new Set<Query>();
+
+    for (const query of cache.getAll()) {
+      if (query === owner) continue;
+      const { data, fetchStatus } = query.state;
+      if (!query.getObserversCount() && fetchStatus === 'idle') {
+        cache.remove(query);
+      } else if (data !== undefined) {
+        // Cancel background fetches holding a pre-denial snapshot so cancellation
+        // cannot restore it. Keep the observer and start from an empty cache.
+        if (fetchStatus !== 'idle') void query.cancel({ silent: true });
+        query.setState({
+          data: undefined,
+          dataUpdatedAt: 0,
+          error: null,
+          status: 'pending',
+          fetchStatus: 'idle',
+          isInvalidated: true,
+        });
+        if (query.isActive()) revalidate.add(query);
+      }
+      // Queries with no cached data can finish their own requests and deliver
+      // their own result, including another authorization denial.
+    }
+
+    queryClient.getMutationCache().clear();
+    if (revalidate.size) {
+      void queryClient.refetchQueries({ type: 'active', predicate: (query) => revalidate.has(query) });
+    }
+  });
+}
 
