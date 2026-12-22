@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
@@ -27,8 +27,7 @@ export const LoginPage: React.FC = () => {
   const location = useLocation();
 
   const [userId, setUserId] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const passwordForChange = useRef('');
   const [rememberMe, setRememberMe] = useState(true);
   const [mfaCode, setMfaCode] = useState('');
   const requiresPasswordChange = loginRequirement === 'password-change';
@@ -45,46 +44,55 @@ export const LoginPage: React.FC = () => {
     }
   }, [isAuthenticated, navigate, location]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const clearFlowCredentials = () => {
+    passwordForChange.current = '';
+    setMfaCode('');
+  };
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (isLoading) return;
     clearError();
 
     if (mfaChallenge) {
       await submitMfa(mfaCode, rememberMe).catch(() => false);
-      if (!useAuthStore.getState().mfaChallenge) {
+      const next = useAuthStore.getState();
+      if (next.loginRequirement === 'password-change') {
         setMfaCode('');
+      } else if (!next.mfaChallenge) {
+        clearFlowCredentials();
       }
       return;
     }
 
-    setMfaCode('');
+    const password = new FormData(e.currentTarget).get('password')?.toString() ?? '';
+    // Keep the credential available only if OWSEC still needs a password change.
+    passwordForChange.current = password;
     await login({ userId, password }, rememberMe).catch(() => false);
+    const next = useAuthStore.getState();
+    if (!next.mfaChallenge && next.loginRequirement !== 'password-change') {
+      clearFlowCredentials();
+    }
   };
 
   const handlePasswordChange = async (newPassword: string) => {
     setMfaCode('');
-    await login({ userId, password, newPassword }, rememberMe).catch(() => false);
+    await login({ userId, password: passwordForChange.current, newPassword }, rememberMe).catch(() => false);
     const { mfaChallenge: nextMfaChallenge, loginRequirement: nextRequirement } = useAuthStore.getState();
     if (nextMfaChallenge) {
-      setPassword(newPassword);
+      passwordForChange.current = newPassword;
     } else if (nextRequirement !== 'password-change') {
-      setPassword('');
-      setShowPassword(false);
+      clearFlowCredentials();
     }
   };
 
   const cancelPasswordChange = () => {
-    setPassword('');
-    setMfaCode('');
-    setShowPassword(false);
+    clearFlowCredentials();
     clearLoginRequirement();
   };
 
   const cancelMfaChallenge = () => {
-    setPassword('');
-    setMfaCode('');
-    setShowPassword(false);
+    clearFlowCredentials();
     clearMfaChallenge();
   };
 
@@ -164,44 +172,7 @@ export const LoginPage: React.FC = () => {
                   />
                 </Box>
 
-                <Box>
-                  <Text {...loginStyles.label} mb={1}>
-                    Password
-                  </Text>
-                  <Flex>
-                    <Input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      disabled={isLoading}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••••"
-                      {...loginStyles.input}
-                      borderRight="0"
-                      borderTopLeftRadius="4px"
-                      borderBottomLeftRadius="4px"
-                      borderTopRightRadius="0"
-                      borderBottomRightRadius="0"
-                    />
-                    <Button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      border="1px solid"
-                      borderColor={themeColors.input.border}
-                      borderLeft="0"
-                      borderTopRightRadius="4px"
-                      borderBottomRightRadius="4px"
-                      borderTopLeftRadius="0"
-                      borderBottomLeftRadius="0"
-                      bg={themeColors.input.bg}
-                      fontSize="11px"
-                      color={themeColors.text.secondary}
-                      px={3}
-                    >
-                      {showPassword ? 'Hide' : 'Show'}
-                    </Button>
-                  </Flex>
-                </Box>
+                <SignInPasswordField disabled={isLoading} />
 
                 <HStack justify="space-between" fontSize="12px" color={themeColors.text.secondary} mt={1}>
                   <HStack as="label" cursor="pointer" gap={2}>
@@ -285,5 +256,50 @@ export const LoginPage: React.FC = () => {
   </Flex>
 );
 };
+
+// This field unmounts during password change and MFA, discarding its value and visibility.
+function SignInPasswordField({ disabled }: { disabled: boolean }) {
+  const [showPassword, setShowPassword] = useState(false);
+
+  return (
+    <Box>
+      <Text {...loginStyles.label} mb={1}>
+        Password
+      </Text>
+      <Flex>
+        <Input
+          name="password"
+          type={showPassword ? 'text' : 'password'}
+          required
+          disabled={disabled}
+          placeholder="••••••••••••"
+          {...loginStyles.input}
+          borderRight="0"
+          borderTopLeftRadius="4px"
+          borderBottomLeftRadius="4px"
+          borderTopRightRadius="0"
+          borderBottomRightRadius="0"
+        />
+        <Button
+          type="button"
+          onClick={() => setShowPassword(!showPassword)}
+          border="1px solid"
+          borderColor={themeColors.input.border}
+          borderLeft="0"
+          borderTopRightRadius="4px"
+          borderBottomRightRadius="4px"
+          borderTopLeftRadius="0"
+          borderBottomLeftRadius="0"
+          bg={themeColors.input.bg}
+          fontSize="11px"
+          color={themeColors.text.secondary}
+          px={3}
+        >
+          {showPassword ? 'Hide' : 'Show'}
+        </Button>
+      </Flex>
+    </Box>
+  );
+}
 
 export default LoginPage;
