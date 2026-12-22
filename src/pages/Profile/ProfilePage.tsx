@@ -176,7 +176,7 @@ function ProfileDetails({ user }: { user: User }) {
             </ProfileSection>
             <ProfileSection title="Account security">
               <Stack gap={4} align="start" separator={<StackSeparator borderColor={themeColors.panel.divider} />}>
-                <ProfileMfaSettings user={user} onSaved={reportSaved} />
+                <ProfileMfaSettings user={user} />
                 <Button {...profileStyles.action} size="sm" onClick={() => setDialog('password')}>Change password</Button>
               </Stack>
             </ProfileSection>

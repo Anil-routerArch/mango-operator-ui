@@ -3,14 +3,17 @@ import { Box, Button, Dialog, Field, Flex, HStack, IconButton, Image, Input, Por
 import parsePhoneNumber, { AsYouType } from 'libphonenumber-js';
 import { getApiErrorMessage } from '@/api/errors';
 import {
+  isMfaChangeConfirmed,
   sendPhoneVerificationCode,
   startAuthenticatorEnrollment,
   updateOwnMfa,
   verifyAuthenticatorCode,
   verifyPhoneCode,
   type MfaMethod,
+  type MfaSettings,
 } from '@/api/profileMfa';
 import { Icon } from '@/components/icons/Icon';
+import { toaster } from '@/components/ui/toaster';
 import { themeColors } from '@/theme';
 import type { User } from '@/types/auth';
 import { profileStyles } from './profileStyles';
@@ -23,11 +26,10 @@ const methods: { id: MfaMethod; label: string }[] = [
 
 type MfaAction = MfaMethod | 'disable';
 
-function MfaDialog({ action, user, onClose, onSaved }: {
+function MfaDialog({ action, user, onClose }: {
   action: MfaAction;
   user: User;
   onClose: () => void;
-  onSaved: (message: string, refreshed: boolean) => void;
 }) {
   const [step, setStep] = useState<'start' | 'scan' | 'verify' | 'confirmed'>('start');
   const [phone, setPhone] = useState('');
@@ -115,12 +117,12 @@ function MfaDialog({ action, user, onClose, onSaved }: {
         return;
       }
 
-      if (action === 'disable') {
-        const userProfile = await updateOwnMfa({ method: '' });
-        onSaved('Multi-factor authentication disabled.', Boolean(userProfile));
+      const settings: MfaSettings = action === 'sms' ? { method: action, phone } : { method: action === 'disable' ? '' : action };
+      const userProfile = await updateOwnMfa(settings);
+      if (isMfaChangeConfirmed(settings, userProfile)) {
+        toaster.success({ title: action === 'disable' ? 'Multi-factor authentication disabled.' : `${methodLabel} MFA enabled.` });
       } else {
-        const userProfile = await updateOwnMfa(action === 'sms' ? { method: 'sms', phone } : { method: action });
-        onSaved(`${methodLabel} MFA enabled.`, Boolean(userProfile));
+        toaster.warning({ title: 'MFA change could not be confirmed.' });
       }
       onClose();
     });
@@ -233,10 +235,7 @@ function MfaDialog({ action, user, onClose, onSaved }: {
   );
 }
 
-export function ProfileMfaSettings({ user, onSaved }: {
-  user: User;
-  onSaved: (message: string, refreshed: boolean) => void;
-}) {
+export function ProfileMfaSettings({ user }: { user: User }) {
   const [action, setAction] = useState<MfaAction | null>(null);
   const mfa = user.userTypeProprietaryInfo?.mfa;
   const mobile = user.userTypeProprietaryInfo?.mobiles?.[0]?.number;
@@ -280,7 +279,7 @@ export function ProfileMfaSettings({ user, onSaved }: {
       {mfa?.enabled && !methods.some(({ id }) => id === activeMethod) && (
         <Button {...profileStyles.action} size="xs" alignSelf="start" onClick={() => setAction('disable')}>Deactivate MFA</Button>
       )}
-      {action && <MfaDialog action={action} user={user} onClose={() => setAction(null)} onSaved={onSaved} />}
+      {action && <MfaDialog action={action} user={user} onClose={() => setAction(null)} />}
     </Stack>
   );
 }

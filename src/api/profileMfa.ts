@@ -1,11 +1,21 @@
 import { axiosSec } from './client';
 import { getProfileSession, saveOwnProfile } from './profile';
+import type { User } from '@/types/auth';
 
 export type MfaMethod = 'authenticator' | 'email' | 'sms';
 
-type MfaSettings =
+export type MfaSettings =
   | { method: 'authenticator' | 'email' | '' }
   | { method: 'sms'; phone: string };
+
+export function isMfaChangeConfirmed(settings: MfaSettings, profile: User | null): boolean {
+  const info = profile?.userTypeProprietaryInfo;
+  const mfa = info?.mfa;
+  if (settings.method === '') return mfa?.enabled === false;
+
+  return mfa?.enabled === true && mfa.method === settings.method &&
+    (settings.method !== 'sms' || info?.mobiles?.[0]?.number === settings.phone);
+}
 
 export async function startAuthenticatorEnrollment() {
   getProfileSession();

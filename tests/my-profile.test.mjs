@@ -57,6 +57,42 @@ function deferred() {
   return { promise, resolve };
 }
 
+async function mountProfileViews(t, load, children) {
+  const window = new Window();
+  const globals = {
+    window,
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    ResizeObserver: window.ResizeObserver,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.fromEntries(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const { createRoot } = require('react-dom/client');
+  const { system } = load('theme');
+  const host = window.document.body.appendChild(window.document.createElement('div'));
+  const root = createRoot(host);
+  t.after(async () => {
+    await act(async () => { root.unmount(); });
+    await window.happyDOM.close();
+    for (const [key, descriptor] of Object.entries(previous)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  });
+  await act(async () => {
+    root.render(h(ChakraProvider, { value: system }, h(MemoryRouter, null, children)));
+  });
+  return window.document;
+}
+
 test('profile saves finish in order and a stale GET cannot roll back the header or MFA badge', async (t) => {
   const { axiosSec, user, useAuthStore, profile, mfa, load } = setup(t, 'admin');
   const oldReadStarted = deferred();
@@ -111,38 +147,88 @@ test('profile saves finish in order and a stale GET cannot roll back the header 
   assert.deepEqual(await overlappingRefresh, latest);
   assert.equal(readCount, 2);
 
-  const window = new Window();
-  const globals = {
-    window,
-    document: window.document,
-    HTMLElement: window.HTMLElement,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  };
-  const previous = Object.fromEntries(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  for (const [key, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
-  const { createRoot } = require('react-dom/client');
-  const host = window.document.body.appendChild(window.document.createElement('div'));
-  const root = createRoot(host);
-  t.after(async () => {
-    await act(async () => { root.unmount(); });
-    await window.happyDOM.close();
-    for (const [key, descriptor] of Object.entries(previous)) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete globalThis[key];
-    }
-  });
   const { Header } = load('layout/Header');
   const { ProfileMfaSettings } = load('pages/Profile/ProfileMfaSettings');
-  const { system } = load('theme');
-  await act(async () => {
-    root.render(h(ChakraProvider, { value: system }, h(MemoryRouter, null,
-      h(Header), h(ProfileMfaSettings, { user: useAuthStore.getState().user, onSaved: () => {} }))));
-  });
-  assert.match(host.querySelector('header').textContent, /Updated operator/);
-  assert.ok(host.querySelector('button[aria-label="Deactivate Email MFA"]'));
+  const document = await mountProfileViews(t, load, h('div', null,
+    h(Header), h(ProfileMfaSettings, { user: useAuthStore.getState().user })));
+  assert.match(document.querySelector('header').textContent, /Updated operator/);
+  assert.ok(document.querySelector('button[aria-label="Deactivate Email MFA"]'));
 });
+
+test('MFA confirmation checks the returned method, enabled state and primary SMS number', () => {
+  const { isMfaChangeConfirmed } = createSourceLoader()('api/profileMfa');
+  const profile = (enabled, method, ...numbers) => ({
+    userTypeProprietaryInfo: { mfa: { enabled, method }, mobiles: numbers.map((number) => ({ number })) },
+  });
+  const phone = '+12025550123';
+  const otherPhone = '+12025550124';
+  for (const method of ['email', 'authenticator']) {
+    assert.equal(isMfaChangeConfirmed({ method }, profile(true, method)), true);
+    assert.equal(isMfaChangeConfirmed({ method }, profile(false, method)), false);
+    assert.equal(isMfaChangeConfirmed({ method }, profile(true, 'sms', phone)), false);
+  }
+  assert.equal(isMfaChangeConfirmed({ method: 'sms', phone }, profile(true, 'sms', phone)), true);
+  assert.equal(isMfaChangeConfirmed({ method: 'sms', phone }, profile(true, 'sms', otherPhone, phone)), false);
+  assert.equal(isMfaChangeConfirmed({ method: 'sms', phone }, profile(true, 'sms')), false);
+  assert.equal(isMfaChangeConfirmed({ method: 'sms', phone }, profile(false, 'sms', phone)), false);
+  assert.equal(isMfaChangeConfirmed({ method: 'sms', phone }, profile(true, 'email', phone)), false);
+  assert.equal(isMfaChangeConfirmed({ method: '' }, profile(false, 'email')), true);
+  assert.equal(isMfaChangeConfirmed({ method: '' }, profile(true, 'email')), false);
+  assert.equal(isMfaChangeConfirmed({ method: '' }, { userTypeProprietaryInfo: {} }), false);
+  assert.equal(isMfaChangeConfirmed({ method: 'email' }, null), false);
+});
+
+for (const { scenario, disable, response, expected, error } of [
+  { scenario: 'confirmed activation', response: { enabled: true, method: 'email' },
+    expected: ['success', 'Email MFA enabled.'] },
+  { scenario: 'mismatched activation', response: { enabled: true, method: 'authenticator' },
+    expected: ['warning', 'MFA change could not be confirmed.'] },
+  { scenario: 'missing user response', expected: ['warning', 'MFA change could not be confirmed.'] },
+  { scenario: 'confirmed deactivation with the previous method', disable: true,
+    response: { enabled: false, method: 'email' }, expected: ['success', 'Multi-factor authentication disabled.'] },
+  { scenario: 'rejected change', error: 'Email MFA is not available.' },
+]) {
+  test(`MFA feedback for ${scenario} follows OWSEC's PUT response`, async (t) => {
+    const { axiosSec, user, useAuthStore, load } = setup(t, 'admin');
+    useAuthStore.setState({ user: { ...user, userTypeProprietaryInfo: { mfa: { enabled: Boolean(disable), method: 'email' } } } });
+    const { ProfileMfaSettings } = load('pages/Profile/ProfileMfaSettings');
+    const { toaster } = load('components/ui/toaster');
+    const notifications = [];
+    t.mock.method(toaster, 'success', ({ title }) => { notifications.push(['success', title]); });
+    t.mock.method(toaster, 'warning', ({ title }) => { notifications.push(['warning', title]); });
+    const requests = [];
+    axiosSec.defaults.adapter = async (config) => {
+      requests.push([config.method, config.url]);
+      if (error) {
+        throw new AxiosError('Request rejected', AxiosError.ERR_BAD_REQUEST, config, null, {
+          status: 400, data: { ErrorDescription: error }, config,
+        });
+      }
+      const data = response ? { ...user, userTypeProprietaryInfo: { mfa: response } } : undefined;
+      return { status: 200, data, config };
+    };
+
+    function Settings() {
+      const current = useAuthStore((state) => state.user);
+      return h(ProfileMfaSettings, { user: current });
+    }
+    const document = await mountProfileViews(t, load, h(Settings));
+    const action = document.querySelector(`button[aria-label="${disable ? 'Deactivate' : 'Activate'} Email MFA"]`);
+    await act(async () => { action.click(); });
+    const form = document.querySelector('[role="dialog"] form');
+    assert.ok(form);
+    await act(async () => { form.requestSubmit(); });
+
+    assert.deepEqual(notifications, expected ? [expected] : []);
+    assert.deepEqual(requests, [['put', 'user/signed-in']]);
+    if (error) {
+      assert.equal(document.querySelector('[role="alert"]').textContent, error);
+      assert.ok(document.querySelector('[role="dialog"] form'));
+    } else if (response) {
+      assert.deepEqual(useAuthStore.getState().user.userTypeProprietaryInfo.mfa, response);
+    }
+  });
+}
 
 test('a refresh requested during a failed write waits for the next queued save', async (t) => {
   const { axiosSec, user, useAuthStore, profile } = setup(t, 'admin');
