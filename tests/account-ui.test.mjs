@@ -51,6 +51,7 @@ const operator = { id: 'operator', name: 'Operator', email: 'operator@example.te
 const managedUser = {
   id: 'managed', name: 'Managed User', email: 'managed@example.test', userRole: 'csr',
   createdBy: operator.id, suspended: false, validated: true,
+  userTypeProprietaryInfo: { mfa: { enabled: true, method: 'authenticator' } },
 };
 const originalPassword = 'Temporary1!';
 const replacement = 'Replacement2!';
@@ -250,15 +251,20 @@ for (const { description, actor, target, visible } of [
   });
 }
 
-async function openResetMfa() {
+async function getResetMfaItem() {
   await click('User actions');
-  const item = await until(() => {
+  return until(() => {
     const activeMenu = window.document.querySelector('[role=menu][data-state=open]');
     const element = [...(activeMenu?.querySelectorAll('[role=menuitem]') ?? [])]
       .find((node) => node.textContent.trim() === 'Reset MFA');
     assert.ok(element, 'Expected Reset MFA in the open menu');
     return element;
   });
+}
+
+async function openResetMfa() {
+  const item = await getResetMfaItem();
+  assert.notEqual(item.getAttribute('aria-disabled'), 'true');
   await act(async () => {
     item.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
   });
@@ -268,6 +274,24 @@ async function openResetMfa() {
     const activeDialog = dialog();
     assert.ok(activeDialog, 'Expected Reset MFA confirmation');
     return activeDialog;
+  });
+}
+
+for (const { description, info, enabled } of [
+  { description: 'no MFA data', info: undefined, enabled: false },
+  { description: 'MFA off, no method or mobiles', info: { mfa: { enabled: false, method: '' }, mobiles: [] }, enabled: false },
+  { description: 'a registered mobile with MFA off', info: { mfa: { enabled: false }, mobiles: [{ number: '+12025550123' }] }, enabled: true },
+  { description: 'a configured method with MFA off', info: { mfa: { enabled: false, method: 'email' } }, enabled: true },
+]) {
+  test(`Reset MFA eligibility for ${description}`, async (t) => {
+    const { requests } = await mountUsers(t, operator, { ...managedUser, userTypeProprietaryInfo: info });
+    const item = await getResetMfaItem();
+    assert.equal(item.getAttribute('aria-disabled') === 'true', !enabled);
+    if (!enabled) {
+      await act(async () => { item.click(); });
+      assert.equal(dialog(), null);
+      assert.equal(requests.filter(({ method }) => method === 'put').length, 0);
+    }
   });
 }
 
