@@ -1,7 +1,6 @@
 import { isAxiosError } from 'axios';
-import { useAuthStore } from '@/stores/authStore';
 import { axiosSec } from './client';
-import { getProfileSession } from './profile';
+import { getProfileSession, isCurrentProfileSession } from './profile';
 
 export interface ProfileApiKey {
   id: string;
@@ -19,8 +18,7 @@ interface ApiKeyResponse extends ProfileApiKey {
 const keyPath = (id: string) => `apiKey/${encodeURIComponent(id)}`;
 
 function assertCurrentSession(session: ReturnType<typeof getProfileSession>) {
-  const { isAuthenticated, token, user } = useAuthStore.getState();
-  if (!isAuthenticated || token !== session.token || user?.id !== session.id) {
+  if (!isCurrentProfileSession(session)) {
     throw new Error('Your session changed. Open My Profile again.');
   }
 }

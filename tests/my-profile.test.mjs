@@ -13,7 +13,12 @@ const { MemoryRouter } = require('react-router-dom');
 function setup(t, role, { runtimeEnv, buildEnv } = {}) {
   for (const key of ['localStorage', 'sessionStorage']) {
     if (globalThis[key]) continue;
-    globalThis[key] = { getItem: () => null };
+    const values = new Map();
+    globalThis[key] = {
+      getItem: (name) => values.get(name) ?? null,
+      setItem: (name, value) => { values.set(name, value); },
+      removeItem: (name) => { values.delete(name); },
+    };
     t.after(() => { delete globalThis[key]; });
   }
   const load = createSourceLoader({
@@ -346,6 +351,88 @@ test('switching sessions drops a late response and prevents a queued write from 
   assert.deepEqual(requests, [['user/signed-in', 'Bearer test-token']]);
   assert.deepEqual(useAuthStore.getState().user, newUser);
 });
+
+for (const status of [200, 503]) {
+  test(`logout blocks old profile work and a new login can save when the logout DELETE returns ${status}`, async (t) => {
+    const { axiosSec, queryClient, user, useAuthStore, profile, keys, mfa } = setup(t, 'admin');
+    const writeStarted = deferred();
+    const write = deferred();
+    const logoutStarted = deferred();
+    const logoutDelete = deferred();
+    const requests = [];
+    localStorage.setItem('access_token', 'test-token');
+    queryClient.setQueryData(['private-profile'], 'previous session data');
+
+    axiosSec.defaults.adapter = async (config) => {
+      requests.push([config.method, config.url, config.headers.Authorization]);
+      const { method, url } = config;
+      let data;
+      if (method === 'put') {
+        assert.equal(url, 'user/signed-in');
+        const payload = JSON.parse(config.data);
+        if (payload.name === 'Old session update') {
+          writeStarted.resolve();
+          await write.promise;
+        } else {
+          assert.equal(payload.name, 'New session update');
+        }
+        data = { ...user, ...payload };
+      } else if (method === 'delete') {
+        assert.equal(url, 'oauth2/test-token');
+        logoutStarted.resolve();
+        await logoutDelete.promise;
+        if (status !== 200) {
+          throw new AxiosError('Token deletion unavailable', AxiosError.ERR_BAD_RESPONSE, config, null, { status, config });
+        }
+        data = {};
+      } else if (method === 'post' && url === 'oauth2') {
+        data = { access_token: 'replacement-token' };
+      } else if (url === 'oauth2?me=true') {
+        data = user;
+      } else {
+        assert.equal(url, 'systemEndpoints');
+        data = { endpoints: [] };
+      }
+      return { status: 200, data, config };
+    };
+
+    const active = profile.updateOwnProfile({ name: 'Old session update', description: '' });
+    await writeStarted.promise;
+    const waiting = assert.rejects(profile.addOwnProfileNote('Old session note'), /Your session changed/);
+    const logout = useAuthStore.getState().logout();
+    assert.equal(useAuthStore.getState().isLoggingOut, true);
+    await logoutStarted.promise;
+    await assert.rejects(profile.updateOwnProfile({ name: 'Save during logout', description: '' }), /Sign in again/);
+    await assert.rejects(keys.listOwnApiKeys(), /Sign in again/);
+    await assert.rejects(mfa.startAuthenticatorEnrollment(), /Sign in again/);
+    assert.equal(await useAuthStore.getState().fetchProfile(), null);
+
+    write.resolve();
+    assert.equal(await active, null);
+    await waiting;
+    assert.deepEqual(useAuthStore.getState().user, user);
+    assert.deepEqual(requests, [
+      ['put', 'user/signed-in', 'Bearer test-token'],
+      ['delete', 'oauth2/test-token', 'Bearer test-token'],
+    ]);
+
+    logoutDelete.resolve();
+    await logout;
+    assert.equal(useAuthStore.getState().isAuthenticated, false);
+    assert.equal(useAuthStore.getState().isLoggingOut, false);
+    assert.equal(useAuthStore.getState().token, null);
+    assert.equal(useAuthStore.getState().user, null);
+    assert.equal(localStorage.getItem('access_token'), null);
+    assert.equal(axiosSec.defaults.headers.common.Authorization, undefined);
+    assert.equal(queryClient.getQueryData(['private-profile']), undefined);
+
+    assert.equal(await useAuthStore.getState().login({ userId: user.email, password: 'test-password' }), true);
+    const saved = await profile.updateOwnProfile({ name: 'New session update', description: '' });
+    assert.equal(saved.name, 'New session update');
+    assert.equal(useAuthStore.getState().user.name, 'New session update');
+    assert.deepEqual(requests.at(-1), ['put', 'user/signed-in', 'Bearer replacement-token']);
+  });
+}
 
 test('password change submits only the replacement password and preserves OWSEC failures', async (t) => {
   const { axiosSec, useAuthStore, user, profile } = setup(t, 'admin');

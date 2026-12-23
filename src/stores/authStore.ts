@@ -20,6 +20,7 @@ export interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  isLoggingOut: boolean;
   isInitialized: boolean;
   error: string | null;
   mfaChallenge: { uuid: string; method?: string } | null;
@@ -50,8 +51,8 @@ interface ProfileSync {
 
 let profileSync: ProfileSync | undefined;
 
-function getProfileSync({ isAuthenticated, token, user }: AuthState) {
-  if (!isAuthenticated || !token || !user?.id) return undefined;
+function getProfileSync({ isAuthenticated, isLoggingOut, token, user }: AuthState) {
+  if (isLoggingOut || !isAuthenticated || !token || !user?.id) return undefined;
   return profileSync ??= { session: { id: user.id, token }, revision: 0 };
 }
 
@@ -77,6 +78,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   isAuthenticated: false,
   isLoading: false,
+  isLoggingOut: false,
   isInitialized: false,
   error: null,
   mfaChallenge: null,
@@ -283,8 +285,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
    * Terminates the session in OWSEC and clears local state.
    */
   logout: async () => {
-    const { token } = get();
-    set({ isLoading: true });
+    const { token, isLoggingOut } = get();
+    if (isLoggingOut) return;
+    profileSync = undefined;
+    set({ isLoading: true, isLoggingOut: true });
 
     try {
       if (token) {
@@ -292,7 +296,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
     } finally {
       clearPropertyAssociationRecovery();
-      teardownSessionAndReload();
+      try {
+        teardownSessionAndReload();
+      } finally {
+        set({
+          token: null,
+          user: null,
+          isAuthenticated: false,
+          isLoading: false,
+          isLoggingOut: false,
+          error: null,
+          mfaChallenge: null,
+        });
+      }
     }
   },
 

@@ -1,14 +1,19 @@
 import { axiosSec } from './client';
 import { queryClient } from './queryClient';
-import { readSessionProfile, useAuthStore } from '@/stores/authStore';
+import { readSessionProfile, useAuthStore, type ProfileSession } from '@/stores/authStore';
 import type { User, UserNote } from '@/types/auth';
 
-export function getProfileSession() {
-  const { user, token, isAuthenticated } = useAuthStore.getState();
-  if (!isAuthenticated || !user?.id || !token) {
+export function getProfileSession(): ProfileSession {
+  const { user, token, isAuthenticated, isLoggingOut } = useAuthStore.getState();
+  if (isLoggingOut || !isAuthenticated || !user?.id || !token) {
     throw new Error('Sign in again to update your profile.');
   }
   return { id: user.id, token };
+}
+
+export function isCurrentProfileSession(session: ProfileSession) {
+  const { user, token, isAuthenticated, isLoggingOut } = useAuthStore.getState();
+  return !isLoggingOut && isAuthenticated && token === session.token && user?.id === session.id;
 }
 
 const authorization = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } });
@@ -40,10 +45,9 @@ async function updateOwnAvatar(write: (path: string, token: string) => Promise<u
   const session = getProfileSession();
   const profile = await useAuthStore.getState().updateSessionProfile(async (activeSession) => {
     await write(`avatar/${encodeURIComponent(activeSession.id)}`, activeSession.token);
-    return readSessionProfile(activeSession);
+    return isCurrentProfileSession(activeSession) ? readSessionProfile(activeSession) : null;
   });
-  const current = useAuthStore.getState();
-  if (current.isAuthenticated && current.token === session.token && current.user?.id === session.id) {
+  if (isCurrentProfileSession(session)) {
     await queryClient.invalidateQueries({ queryKey: ['avatar', session.id] });
   }
   return profile;
