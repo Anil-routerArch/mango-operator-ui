@@ -38,7 +38,7 @@ const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
 const { DeviceWorkspace, CreateDeviceDialog, PropertiesPage, axiosProv, axiosMdu, axiosFms, queryClient,
-  resourceRequestConfig, system, setApiToken } =
+  clearAuthenticatedQueryCache, system, setApiToken } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -127,7 +127,7 @@ function deferredResponse() {
 function ObservedResource({ name, client, refetchOnMount = true }) {
   const { data, error } = useQuery({
     queryKey: [name],
-    queryFn: ({ queryKey, signal }) => client.get(name, resourceRequestConfig(queryKey, signal))
+    queryFn: ({ signal }) => client.get(name, { signal })
       .then((response) => response.data),
     retry: false,
     refetchOnMount,
@@ -139,65 +139,85 @@ function ObservedResource({ name, client, refetchOnMount = true }) {
 
 const resourceView = (name) => window.document.querySelector(`section[aria-label="${name}"]`);
 
-test('a resource denial preserves another pending request and revalidates previously authorized data', async (t) => {
+test('a resource denial discards pending and previously cached reads before revalidation', async (t) => {
   const denial = deferredResponse();
   const pending = deferredResponse();
+  const pendingRevalidation = deferredResponse();
   const staleRefetch = deferredResponse();
   const revalidation = deferredResponse();
   queryClient.setQueryData(['denied'], 'Previously authorized denied resource');
   queryClient.setQueryData(['warm'], 'Previously authorized data');
   queryClient.setQueryData(['inactive'], 'Previously authorized inactive data');
+  let pendingRequests = 0;
   let warmRequests = 0;
   const { requests } = await mount(t, h('div', null,
     h(ObservedResource, { name: 'denied', client: axiosProv, refetchOnMount: 'always' }),
     h(ObservedResource, { name: 'pending', client: axiosMdu }),
     h(ObservedResource, { name: 'warm', client: axiosMdu, refetchOnMount: 'always' })),
-  ({ url, signal }) => {
+  ({ url }) => {
     if (url === 'denied') return denial.promise;
-    if (url === 'pending') return pending.promise;
+    if (url === 'pending') return ++pendingRequests === 1 ? pending.promise : pendingRevalidation.promise;
     assert.equal(url, 'warm');
-    warmRequests++;
-    if (warmRequests === 1) {
-      signal.addEventListener('abort', () => staleRefetch.resolve({ data: 'Discarded response' }), { once: true });
-      return staleRefetch.promise;
-    }
-    return revalidation.promise;
+    return ++warmRequests === 1 ? staleRefetch.promise : revalidation.promise;
   });
 
   await until(() => assert.equal(requests.length, 3));
+  const pendingQuery = queryClient.getQueryCache().find({ queryKey: ['pending'] });
   assert.match(resourceView('warm').textContent, /Previously authorized data/);
   await act(async () => { denial.resolve({ status: 403, data: { message: 'Inventory denied' } }); });
   await until(() => assert.match(resourceView('denied').querySelector('[role=alert]')?.textContent ?? '', /Inventory denied/));
-  assert.equal(requests.find(({ url }) => url === 'pending').signal.aborted, false);
+  assert.equal(requests.find(({ url }) => url === 'pending').signal.aborted, true);
   assert.equal(requests.find(({ url }) => url === 'warm').signal.aborted, true);
+  assert.equal(queryClient.getQueryCache().find({ queryKey: ['pending'] }), pendingQuery);
   assert.equal(queryClient.getQueryData(['denied']), undefined);
   assert.equal(queryClient.getQueryData(['inactive']), undefined);
   assert.equal(queryClient.getQueryData(['warm']), undefined);
   assert.equal(resourceView('warm').textContent, 'Loading');
 
   await act(async () => {
-    pending.resolve({ data: 'Authorized device' });
+    pending.resolve({ data: 'Outdated first-load result' });
+    staleRefetch.resolve({ data: 'Outdated background result' });
+  });
+  assert.equal(queryClient.getQueryData(['pending']), undefined);
+  assert.equal(queryClient.getQueryData(['warm']), undefined);
+  assert.equal(resourceView('pending').textContent, 'Loading');
+
+  await act(async () => {
+    pendingRevalidation.resolve({ data: 'Fresh device result' });
     revalidation.resolve({ data: 'Revalidated data' });
   });
   await until(() => {
-    assert.equal(resourceView('pending').textContent, 'Authorized device');
+    assert.equal(resourceView('pending').textContent, 'Fresh device result');
     assert.equal(resourceView('warm').textContent, 'Revalidated data');
   });
+  assert.equal(pendingRequests, 2);
   assert.equal(warmRequests, 2);
 });
 
-test('two simultaneous denials preserve both resource error states', async (t) => {
+test('a denial during revalidation preserves both errors without starting another pass', async (t) => {
   const first = deferredResponse();
   const second = deferredResponse();
+  const secondRevalidation = deferredResponse();
+  let secondRequests = 0;
   const { requests } = await mount(t, h('div', null,
     h(ObservedResource, { name: 'first', client: axiosProv }),
-    h(ObservedResource, { name: 'second', client: axiosMdu })),
-  ({ url }) => url === 'first' ? first.promise : second.promise);
+    h(ObservedResource, { name: 'second', client: axiosMdu }),
+    h(ObservedResource, { name: 'allowed', client: axiosMdu })),
+  ({ url }) => {
+    if (url === 'first') return first.promise;
+    if (url === 'second') return ++secondRequests === 1 ? second.promise : secondRevalidation.promise;
+    return { data: 'Still authorized' };
+  });
 
-  await until(() => assert.equal(requests.length, 2));
+  await until(() => assert.equal(resourceView('allowed').textContent, 'Still authorized'));
+  await act(async () => { first.resolve({ status: 403, data: { message: 'Device access denied' } }); });
+  await until(() => {
+    assert.equal(requests.length, 5);
+    assert.equal(resourceView('allowed').textContent, 'Still authorized');
+  });
   await act(async () => {
-    first.resolve({ status: 403, data: { message: 'Device access denied' } });
     second.resolve({ status: 403, data: { message: 'Scope access denied' } });
+    secondRevalidation.resolve({ status: 403, data: { message: 'Scope access denied' } });
   });
   await until(() => {
     assert.equal(resourceView('first').querySelector('[role=alert]')?.textContent, 'Device access denied');
@@ -205,7 +225,7 @@ test('two simultaneous denials preserve both resource error states', async (t) =
   });
   assert.equal(queryClient.getQueryState(['first']).status, 'error');
   assert.equal(queryClient.getQueryState(['second']).status, 'error');
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 5);
 });
 
 test('a denial from a removed query cannot clear the replacement query or another cache entry', (t) => {
@@ -217,7 +237,7 @@ test('a denial from a removed query cannot clear the replacement query or anothe
   queryClient.removeQueries({ queryKey: key });
   queryClient.setQueryData(key, 'Replacement data');
   queryClient.setQueryData(['unrelated'], 'Other data');
-  const config = { ...resourceRequestConfig(key, new AbortController().signal), headers: {} };
+  const config = { headers: {} };
   const error = new AxiosError('Access denied', AxiosError.ERR_BAD_REQUEST, config, null, { status: 403, config });
   cache.config.onError(error, original);
   assert.equal(queryClient.getQueryData(key), 'Replacement data');
@@ -321,12 +341,25 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
   assert.ok(configuration.configuration.some(({ name }) => name === 'Globals'));
 });
 
-test('restricted creation requires a visible parent and displays a backend write denial', async (t) => {
-  const { requests } = await mount(t, h(CreateDeviceDialog, { isRoot: false, onClose: () => assert.fail('Closed on denial') }),
-    (request) => formResponse(request, () => ({
-      status: 403, data: { ErrorDescription: '7: Access denied.', ErrorDetails: 'Inventory creation is not granted in this venue.' },
-    })));
+test('a denied device creation keeps the dialog open and revalidates the mounted fleet query', async (t) => {
+  const fleetRevalidation = deferredResponse();
+  let fleetRequests = 0;
+  queryClient.setQueryData(['unrelated'], 'Unrelated cached data');
+  queryClient.setQueryData(['scope-devices', 'venue', 'floor'], 'Previously authorized venue devices');
+  const { requests } = await mount(t, h('div', null,
+    h(ObservedResource, { name: 'fleet-devices', client: axiosMdu }),
+    h(CreateDeviceDialog, { isRoot: false, onClose: () => assert.fail('Closed on denial') })),
+    (request) => {
+      if (request.url === 'fleet-devices') {
+        return ++fleetRequests === 1 ? { data: 'Previously authorized fleet' } : fleetRevalidation.promise;
+      }
+      return formResponse(request, () => ({
+        status: 403, data: { ErrorDescription: '7: Access denied.', ErrorDetails: 'Inventory creation is not granted in this venue.' },
+      }));
+    });
   await until(() => assert.ok(window.document.querySelector('option[value="venue:floor"]')));
+  await until(() => assert.equal(resourceView('fleet-devices').textContent, 'Previously authorized fleet'));
+  const fleet = queryClient.getQueryCache().find({ queryKey: ['fleet-devices'] });
   await enterText('Serial Number', serial);
   await enterText('Name', 'Lobby AP');
   const save = button('Save device');
@@ -340,8 +373,31 @@ test('restricted creation requires a visible parent and displays a backend write
   assert.equal(save.disabled, false);
   await act(async () => { window.document.getElementById(save.getAttribute('form')).requestSubmit(); });
   await until(() => assert.match(window.document.querySelector('[role=alert]')?.textContent ?? '', /Inventory creation is not granted/));
+  assert.equal(save.disabled, false);
+  assert.equal(queryClient.getQueryCache().find({ queryKey: ['fleet-devices'] }), fleet);
+  assert.equal(resourceView('fleet-devices').textContent, 'Loading');
+  assert.equal(queryClient.getQueryData(['fleet-devices']), undefined);
+  assert.equal(queryClient.getQueryData(['scope-devices', 'venue', 'floor']), undefined);
+  assert.equal(queryClient.getQueryData(['unrelated']), 'Unrelated cached data');
+  await act(async () => { fleetRevalidation.resolve({ data: 'Fresh authorized fleet' }); });
+  await until(() => assert.equal(resourceView('fleet-devices').textContent, 'Fresh authorized fleet'));
+  assert.equal(fleetRequests, 2);
+  const refreshedRead = requests.filter(({ url }) => url === 'fleet-devices').at(-1);
+  assert.equal(refreshedRead.authorization, 'Bearer test-operator-token');
+  assert.equal(requests.filter(({ method }) => method === 'post').length, 1);
+  assert.equal(queryClient.getMutationCache().getAll().at(-1).state.status, 'error');
+  assert.match(window.document.querySelector('[role=alert]')?.textContent ?? '', /Inventory creation is not granted/);
   const [request] = requests.filter(({ method }) => method === 'post');
   assert.equal(request.body.venue, 'floor');
   assert.equal(request.body.entity, undefined);
   assert.equal(request.body.createObjects, undefined);
+});
+
+test('session teardown still clears protected queries and mutations', (t) => {
+  t.after(() => queryClient.clear());
+  queryClient.setQueryData(['fleet-devices'], 'Previous session fleet');
+  queryClient.getMutationCache().build(queryClient, { gcTime: Infinity });
+  clearAuthenticatedQueryCache();
+  assert.equal(queryClient.getQueryCache().getAll().length, 0);
+  assert.equal(queryClient.getMutationCache().getAll().length, 0);
 });

@@ -1,7 +1,6 @@
-import axios, { type AxiosError, type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
+import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { AUTH_EXPIRED_TOKEN_CODE, AUTH_INVALID_TOKEN_CODE, DEFAULT_TIMEOUT_MS } from './constants';
-import { clearAuthenticatedQueryCache, type ResourceRequestConfig } from './queryClient';
-import type { QueryKey } from '@tanstack/react-query';
+import { clearAuthenticatedQueryCache } from './queryClient';
 
 declare global {
   interface Window {
@@ -74,19 +73,6 @@ export const axiosMdu: AxiosInstance = axios.create({
   ...defaultClientConfig,
   ...(initialMduBaseUrl ? { baseURL: initialMduBaseUrl } : {}),
 });
-
-type DashboardRequestConfig = AxiosRequestConfig & { dashboardHandlesDenial: true };
-export const dashboardRequestConfig: DashboardRequestConfig = { dashboardHandlesDenial: true };
-
-export const resourceRequestConfig = (resourceQueryKey: QueryKey, signal: AbortSignal): ResourceRequestConfig =>
-  ({ resourceQueryKey, signal });
-
-const clearAfterDenial = (error: AxiosError) => {
-  // Scoped queries clear protected data after React Query records their denial.
-  if (!(error.config as ResourceRequestConfig | undefined)?.resourceQueryKey) {
-    clearAuthenticatedQueryCache((error.config as DashboardRequestConfig | undefined)?.dashboardHandlesDenial);
-  }
-};
 
 // OWPROV API v1 and v2 clients (dynamically updated upon endpoint discovery from OWSEC systemEndpoints)
 const initialProvBaseUrl = getProvBaseUrl();
@@ -214,11 +200,6 @@ const handleResponseError = (error: AxiosError<ApiErrorData>) => {
       if (!isLoginRoute()) {
         teardownSessionAndReload();
       }
-    } else if (status === 403) {
-      // A valid session may have lost an RBAC grant. Protected cached results
-      // can no longer be trusted, but an ordinary authorization denial must
-      // not terminate the user's session.
-      clearAfterDenial(error);
     }
 
     // 401 Unauthorized handling on authenticated requests
@@ -242,14 +223,4 @@ allAxiosInstances.forEach((client) => {
 // failures do not terminate the entire OpenWiFi operator session.
 coreAxiosInstances.forEach((client) => {
   client.interceptors.response.use(undefined, handleResponseError);
-});
-
-// MDU failures never terminate the OpenWiFi session. A 403 still invalidates
-// protected cache state because the active authorization projection may have
-// changed since those results were loaded.
-axiosMdu.interceptors.response.use(undefined, (error: AxiosError) => {
-  if (error.response?.status === 403) {
-    clearAfterDenial(error);
-  }
-  return Promise.reject(error);
 });

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { axiosMdu, axiosProv, dashboardRequestConfig, resourceRequestConfig } from './client';
+import { axiosMdu, axiosProv } from './client';
 import { isAuthorizationError, retryScopeRequest } from './errors';
 import { getModularConfigurationsBatch, type ModularConfigurationApiResponse } from './modularConfigurations';
 
@@ -360,10 +360,9 @@ export const usePropertyTree = (dashboard?: { principalKey: string; revision: nu
     queryKey: dashboard
       ? ['dashboard-property-tree', dashboard.principalKey, dashboard.revision]
       : ['property-tree'],
-    queryFn: async (context) => {
+    queryFn: async ({ signal }) => {
       const { data } = await axiosMdu.get<{ nodes: PropertyTreeNode[] }>(
-        'properties/tree', dashboard ? { ...dashboardRequestConfig, signal: context.signal }
-          : resourceRequestConfig(context.queryKey, context.signal)
+        'properties/tree', { signal },
       );
       // The MDU tree contract is structural. Older MDU/OWPROV payloads can
       // still contain Device arrays; normalize to the documented contract so
@@ -447,10 +446,10 @@ export const useScopedDevices = (
 export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>
   useQuery({
     queryKey: ['scope-details', type, id],
-    queryFn: async ({ queryKey, signal }) => {
+    queryFn: async ({ signal }) => {
       const resource = type === 'property' ? 'entity' : 'venue';
       const { data } = await axiosProv.get<ScopeDetails>(
-        `${resource}/${encodeURIComponent(id!)}?withExtendedInfo=true`, resourceRequestConfig(queryKey, signal)
+        `${resource}/${encodeURIComponent(id!)}?withExtendedInfo=true`, { signal },
       );
       return data;
     },

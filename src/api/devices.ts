@@ -1,7 +1,8 @@
 import { useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl, resourceRequestConfig } from './client';
+import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl } from './client';
 import { isAuthorizationError, retryScopeRequest } from './errors';
+import { isForbidden, revalidateQueriesAfterDenial } from './queryClient';
 import { dispatchDeviceFirmwareUpgrade } from './fms/devices';
 import { normalizeSerial } from './serial';
 import type {
@@ -47,6 +48,11 @@ interface CreateInventoryDevicePayload {
   createObjects?: { objects: [{ configuration: ModularConfigurationPayload }] };
 }
 
+const inventoryCreationQueryFamilies = [
+  'fleet-devices', 'paginated-fleet-devices', 'devices-controller-dashboard',
+  'scope-devices', 'scope-overview', 'property-portfolio', 'property-map',
+];
+
 export const useCreateInventoryDevice = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -57,11 +63,14 @@ export const useCreateInventoryDevice = () => {
       return data;
     },
     onSuccess: () => {
-      for (const family of [
-        'fleet-devices', 'paginated-fleet-devices', 'devices-controller-dashboard',
-        'scope-devices', 'scope-overview', 'property-portfolio', 'property-map',
-      ]) {
+      for (const family of inventoryCreationQueryFamilies) {
         void queryClient.invalidateQueries({ queryKey: [family] });
+      }
+    },
+    onError: (error) => {
+      if (isForbidden(error)) {
+        revalidateQueriesAfterDenial(queryClient, ({ queryKey: [prefix] }) =>
+          inventoryCreationQueryFamilies.some((family) => family === prefix));
       }
     },
   });
@@ -1276,12 +1285,12 @@ export const useUnifiedFleetDevices = useFleetDashboard;
 export const useDeviceOverview = (serialNumber?: string | null) => {
   return useQuery<UnifiedFleetDevice | null>({
     queryKey: ['single-device-overview', serialNumber],
-    queryFn: async ({ queryKey, signal }) => {
+    queryFn: async ({ signal }) => {
       if (!serialNumber) return null;
       const clean = normalizeSerial(serialNumber);
 
       const controller = new AbortController();
-      const config = resourceRequestConfig(queryKey, AbortSignal.any([signal, controller.signal]));
+      const config = { signal: AbortSignal.any([signal, controller.signal]) };
       const settle = async <T,>(request: Promise<T>): Promise<PromiseSettledResult<T>> => {
         try {
           return { status: 'fulfilled', value: await request };
