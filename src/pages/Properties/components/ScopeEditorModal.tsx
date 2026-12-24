@@ -27,8 +27,12 @@ export const ScopeEditorModal: React.FC<Props> = ({ selected, initialType, conte
   const [firmwareUpgrade, setFirmwareUpgrade] = useState('inherit');
   const [location, setLocation] = useState('');
   const { data: parentDetails } = useScopeDetails(selected?.type, selected?.id);
-  const { data: propertyLocations = [] } = useScopeLocations(selected?.type === 'property' ? parentDetails?.locations || [] : []);
-  const { data: venueLocations = [] } = useAvailableVenueLocations(selected?.type === 'venue' ? selected.id : undefined);
+  const { data: propertyLocations = [], isError: propertyLocationsError, refetch: retryPropertyLocations } =
+    useScopeLocations(selected?.type === 'property' ? parentDetails?.locations || [] : []);
+  const { data: venueLocations = [], isError: venueLocationsError, refetch: retryVenueLocations } =
+    useAvailableVenueLocations(selected?.type === 'venue' ? selected.id : undefined);
+  const locationsError = selected?.type === 'property' ? propertyLocationsError : venueLocationsError;
+  const retryLocations = selected?.type === 'property' ? retryPropertyLocations : retryVenueLocations;
   const locationOptions = selected?.type === 'property' ? propertyLocations.map((item) => ({ id: item.id, name: item.name || item.buildingName || item.id })) : venueLocations.map((item) => ({ id: item.uuid, name: item.name }));
   const allowedTypes = useMemo<PropertyScopeType[]>(() => {
     if (!selected) return [];
@@ -97,7 +101,13 @@ export const ScopeEditorModal: React.FC<Props> = ({ selected, initialType, conte
             <Box><Text fontSize="11px" fontWeight="700" mb={1}>Firmware Upgrade</Text><chakra.select value={firmwareUpgrade} onChange={(e) => setFirmwareUpgrade(e.target.value)} h="40px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="5px"><option value="inherit">Inherit</option><option value="yes">Yes</option><option value="no">No</option></chakra.select></Box>
             <Box><Text fontSize="11px" fontWeight="700" mb={1}>Description</Text><Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} /></Box>
             <Box><Text fontSize="11px" fontWeight="700" mb={1}>Note</Text><Input value={note} onChange={(e) => setNote(e.target.value)} /></Box>
-            <Box gridColumn={{ md: 'span 2' }}><Text fontSize="11px" fontWeight="700" mb={1}>Location</Text><chakra.select value={location} onChange={(e) => setLocation(e.target.value)} h="40px" w="100%" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="5px"><option value="">None</option>{locationOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</chakra.select></Box>
+            <Box gridColumn={{ md: 'span 2' }}>
+              <Text fontSize="11px" fontWeight="700" mb={1}>Location</Text><chakra.select value={location} onChange={(e) => setLocation(e.target.value)} h="40px" w="100%" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="5px"><option value="">None</option>{locationOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</chakra.select>
+              {locationsError && <Flex mt={2} gap={2} align="center" wrap="wrap">
+                <Text fontSize="12px" color={themeColors.text.muted}>Location options unavailable.</Text>
+                <Button type="button" size="xs" variant="outline" onClick={() => void retryLocations()}>Retry location options</Button>
+              </Flex>}
+            </Box>
           </SimpleGrid>}
         </VStack>
       </Box>

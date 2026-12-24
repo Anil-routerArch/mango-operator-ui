@@ -468,7 +468,7 @@ export const useScopeContacts = (ids: string[]) =>
       });
       return data.contacts || [];
     },
-    enabled: ids.length > 0,
+    enabled: (query) => ids.length > 0 && !isAuthorizationError(query.state.error),
     staleTime: 60_000,
   });
 
@@ -482,7 +482,7 @@ export const useScopeLocations = (ids: string[]) =>
       });
       return data.locations || [];
     },
-    enabled: ids.length > 0,
+    enabled: (query) => ids.length > 0 && !isAuthorizationError(query.state.error),
     staleTime: 60_000,
   });
 
@@ -495,7 +495,7 @@ export const useAvailableVenueLocations = (venueId?: string) =>
       });
       return data.locations || [];
     },
-    enabled: Boolean(venueId),
+    enabled: (query) => Boolean(venueId) && !isAuthorizationError(query.state.error),
     staleTime: 60_000,
   });
 
