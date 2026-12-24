@@ -37,7 +37,7 @@ const { output } = await build({
 const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
-const { DeviceWorkspace, CreateDeviceDialog, DeviceFleetTable, PropertiesPage, axiosProv, axiosMdu, axiosFms, queryClient,
+const { DeviceWorkspace, CreateDeviceDialog, DeviceFleetTable, PropertiesPage, ScopeDevicesTab, axiosProv, axiosMdu, axiosFms, queryClient,
   clearAuthenticatedQueryCache, system, setApiToken } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
@@ -95,7 +95,7 @@ async function mount(t, component, respond, route = '/') {
   const restore = Object.entries(clients).map(([service, client]) => {
     const previous = client.defaults.adapter;
     client.defaults.adapter = async (config) => {
-      const request = { service, method: config.method, url: config.url, signal: config.signal,
+      const request = { service, method: config.method, url: config.url, signal: config.signal, params: config.params,
         body: typeof config.data === 'string' ? JSON.parse(config.data) : config.data,
         authorization: config.headers.Authorization };
       requests.push(request);
@@ -792,6 +792,123 @@ test('Fleet polling pauses after access is denied and resumes after Retry succee
   await act(async () => { pollingTimers.values().next().value(); });
   await until(() => assert.equal(fleetRequests, 4));
 });
+
+for (const list of ['Fleet', 'Scoped Devices']) {
+  test(`${list} hides prior rows and subscriptions while a page is revalidated after denial`, async (t) => {
+    const scoped = list === 'Scoped Devices';
+    const url = scoped ? 'properties/site/devices' : 'devices';
+    const denial = deferredResponse();
+    const oldPage = deferredResponse();
+    const freshPage = deferredResponse();
+    const filteredPage = deferredResponse();
+    const previousSerial = 'aabbccddee01';
+    const cancelledSerial = 'aabbccddee02';
+    const currentSerial = 'aabbccddee03';
+    const socketDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+    const baseUrl = axiosMdu.defaults.baseURL;
+    const subscriptions = [];
+    let socket;
+    class TestSocket {
+      static OPEN = 1;
+      readyState = TestSocket.OPEN;
+      constructor() { socket = this; }
+      send(message) {
+        if (message.startsWith('{')) subscriptions.push(JSON.parse(message).serials);
+      }
+      close() {}
+    }
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: TestSocket });
+    axiosMdu.defaults.baseURL = 'https://mdu.test/api/v1';
+    sessionStorage.setItem('access_token', 'test-operator-token');
+    t.after(() => {
+      if (socketDescriptor) Object.defineProperty(globalThis, 'WebSocket', socketDescriptor);
+      else delete globalThis.WebSocket;
+      axiosMdu.defaults.baseURL = baseUrl;
+      sessionStorage.removeItem('access_token');
+    });
+
+    const summary = (totalDevices) => ({ totalDevices, onlineDevices: 0, offlineDevices: totalDevices, unknownDevices: 0 });
+    const page = (pageIndex, serialNumber, totalCount) => ({ data: {
+      devices: [{ serialNumber, name: serialNumber, connected: false, availability: 'offline' }],
+      totalCount, totalPages: 2, pageIndex, pageSize: scoped ? 25 : 10,
+      summary: summary(totalCount), dataQuality: { state: 'complete' },
+    } });
+    let pageTwoRequests = 0;
+    let accessDenied = false;
+    const { requests } = await mount(t, h('div', null,
+      scoped ? h(ScopeDevicesTab, { type: 'property', id: 'site' }) : h(DeviceFleetTable),
+      h(ObservedResource, { name: 'separate-protected-read', client: axiosProv })),
+    (request) => {
+      if (request.url === 'separate-protected-read') return denial.promise;
+      if (request.url === 'properties/site/overview') {
+        return { data: { summary: summary(accessDenied ? 2 : 47), dataQuality: { state: 'complete' } } };
+      }
+      if (request.url !== url) return { data: {} };
+      if (request.params.availability === 'online') return filteredPage.promise;
+      if (request.params.pageIndex === 0) return page(0, previousSerial, 47);
+      if (++pageTwoRequests === 1) return oldPage.promise;
+      return pageTwoRequests === 2 ? freshPage.promise : page(1, currentSerial, 2);
+    }, scoped ? '/properties/property/site/devices' : '/devices');
+
+    const text = () => window.document.body.textContent;
+    const oldCounter = scoped ? /47 matching Device/ : /47 Devices/;
+    await until(() => {
+      assert.ok(text().includes(previousSerial));
+      assert.match(text(), oldCounter);
+      assert.ok(socket);
+    });
+    await act(async () => { socket.onmessage({ data: '{"success":true}' }); });
+    await until(() => assert.deepEqual(subscriptions.at(-1), [previousSerial]));
+    const next = scoped ? button('Next') : window.document.querySelector('button[title="Next page"]');
+    await act(async () => { next.click(); });
+    await until(() => {
+      assert.equal(pageTwoRequests, 1);
+      assert.ok(!text().includes(previousSerial));
+      assert.doesNotMatch(text(), oldCounter);
+      assert.deepEqual(subscriptions.at(-1), []);
+    });
+
+    accessDenied = true;
+    await act(async () => { denial.resolve({ status: 403, data: { message: 'Access denied' } }); });
+    await until(() => assert.equal(pageTwoRequests, 2));
+    assert.ok(!text().includes(previousSerial));
+    assert.doesNotMatch(text(), oldCounter);
+    assert.deepEqual(subscriptions.at(-1), []);
+    await act(async () => { oldPage.resolve(page(1, cancelledSerial, 47)); });
+    assert.ok(!text().includes(cancelledSerial));
+    assert.deepEqual(subscriptions.at(-1), []);
+
+    if (scoped) {
+      await act(async () => { freshPage.resolve({ status: 403, data: { message: 'Scope access denied' } }); });
+      await until(() => assert.match(text(), /Access to scoped Devices was denied/));
+      assert.deepEqual(subscriptions.at(-1), []);
+      await act(async () => { button('Refresh Devices').click(); });
+    } else {
+      await act(async () => { freshPage.resolve(page(1, currentSerial, 2)); });
+    }
+    await until(() => {
+      assert.ok(text().includes(currentSerial));
+      assert.ok(!text().includes(previousSerial));
+      assert.deepEqual(subscriptions.at(-1), [currentSerial]);
+    });
+
+    if (scoped) {
+      const availability = window.document.querySelector('select[aria-label="Filter Devices by availability or attention reason"]');
+      await act(async () => {
+        availability.value = 'availability:online';
+        availability.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+      await until(() => assert.ok(requests.some(({ url: requestUrl, params }) =>
+        requestUrl === url && params.pageIndex === 0 && params.availability === 'online')));
+      assert.ok(!text().includes(currentSerial));
+      assert.deepEqual(subscriptions.at(-1), []);
+      await act(async () => { filteredPage.resolve({ data: {
+        devices: [], totalCount: 0, totalPages: 1, pageIndex: 0, pageSize: 25,
+        summary: summary(0), dataQuality: { state: 'complete' },
+      } }); });
+    }
+  });
+}
 
 test('session teardown still clears protected queries and mutations', (t) => {
   t.after(() => queryClient.clear());

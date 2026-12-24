@@ -26,7 +26,7 @@ import {
   useBlinkDeviceLeds,
   useLaunchRttySession,
 } from '@/api/devices';
-import { getApiErrorMessage } from '@/api/errors';
+import { getApiErrorMessage, isAuthorizationError } from '@/api/errors';
 import { normalizeFmsSerial, useFleetFirmwareAge } from '@/api/fms/devices';
 import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
@@ -114,15 +114,16 @@ export const DeviceFleetTable: React.FC = () => {
   const blinkMutation = useBlinkDeviceLeds();
   const rttyMutation = useLaunchRttySession();
 
-  const devices = paginatedData?.devices ?? [];
+  const authorizedPage = isAuthorizationError(error) ? undefined : paginatedData;
+  const devices = authorizedPage?.devices ?? [];
 
   const currentSerials = useMemo(() => {
     return devices.map((d) => d.serialNumber);
   }, [devices]);
 
   useDeviceEventsStream(currentSerials);
-  const totalCount = paginatedData?.totalCount ?? 0;
-  const totalPages = paginatedData?.totalPages ?? 1;
+  const totalCount = authorizedPage?.totalCount ?? 0;
+  const totalPages = authorizedPage?.totalPages ?? 1;
 
   // Filter devices on the current page by search term and status
   const filteredDevices = useMemo(() => {
@@ -903,7 +904,7 @@ export const DeviceFleetTable: React.FC = () => {
         )}
 
         {/* Modular Pagination Controls */}
-        <DevicePaginationControls
+        {authorizedPage && <DevicePaginationControls
           pageIndex={pageIndex}
           pageSize={pageSize}
           totalCount={totalCount}
@@ -911,7 +912,7 @@ export const DeviceFleetTable: React.FC = () => {
           onPageChange={(newIdx) => setPageIndex(newIdx)}
           onPageSizeChange={(newSize) => setPageSize(newSize)}
           isDisabled={isLoading || isFetching || isError}
-        />
+        />}
       </Box>
 
       {showCreate && canCreate && <CreateDeviceDialog isRoot={role === 'root'} onClose={() => setShowCreate(false)} />}

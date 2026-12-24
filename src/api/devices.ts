@@ -165,7 +165,6 @@ export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
     queryFn: () => getPaginatedFleetDevices(options),
     refetchInterval: (query) => isAuthorizationError(query.state.error) ? false : 15000,
     staleTime: 10000,
-    placeholderData: (previousData) => previousData,
   });
 };
 

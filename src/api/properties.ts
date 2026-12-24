@@ -435,7 +435,6 @@ export const useScopedDevices = (
       return requireCompleteScopedDevicesResponse(data);
     },
     enabled: (query) => Boolean(type && id) && options.enabled !== false && !isAuthorizationError(query.state.error),
-    placeholderData: (previous) => previous,
     staleTime: 30_000,
     refetchInterval: options.refetchInterval ?? false,
     refetchIntervalInBackground: false,
