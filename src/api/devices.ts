@@ -62,10 +62,19 @@ export const useCreateInventoryDevice = () => {
       );
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (_, { serialNumber }) => {
       for (const family of inventoryCreationQueryFamilies) {
         void queryClient.invalidateQueries({ queryKey: [family] });
       }
+      const serial = normalizeSerial(serialNumber);
+      const deviceQueryFamilies = [
+        'single-device-overview', 'single-device-detail', 'device-record', 'device-computed-config',
+      ];
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey: [family, cachedSerial] }) =>
+          deviceQueryFamilies.some((key) => key === family)
+          && typeof cachedSerial === 'string' && normalizeSerial(cachedSerial) === serial,
+      });
     },
     onError: (error) => {
       if (isForbidden(error)) {

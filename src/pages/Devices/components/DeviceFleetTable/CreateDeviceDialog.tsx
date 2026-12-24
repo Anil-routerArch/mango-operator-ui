@@ -6,15 +6,16 @@ import {
 import { useCreateInventoryDevice } from '@/api/devices';
 import { getResourceErrorMessage } from '@/api/errors';
 import { useMergedDeviceTypeCatalog } from '@/api/fms/catalog';
-import { ROOT_PROPERTY_ID, usePropertyTree } from '@/api/properties';
+import { ROOT_PROPERTY_ID, usePropertyTree, type PropertyTreeNode } from '@/api/properties';
 import { Icon } from '@/components/icons/Icon';
 import { toaster } from '@/components/ui/toaster';
 import { ConfigurationSectionsCard } from '@/pages/Configuration/components/ConfigurationSectionsCard';
 import type { ConfigurationSectionsState } from '@/pages/Configuration/components/ConfigurationSectionsCard/types';
 import { compileStateToModularConfigurationElements } from '@/pages/Configuration/components/ConfigurationSectionsCard/utils';
-import { flattenTree } from '@/pages/Properties/propertyUtils';
+import { findTreeNode } from '@/pages/Properties/propertyUtils';
 import { themeColors } from '@/theme';
 import { RrmEditorField } from '../DeviceWorkspace/tabs/ConfigurationTab/RrmEditorField';
+import { DeviceParentPicker } from './DeviceParentPicker';
 
 const inheritOptions = { inherit: 'Inherit', yes: 'Yes', no: 'No' };
 const deviceClasses = { any: 'any', entity: 'entity', venue: 'venue', subscriber: 'subscriber' };
@@ -54,7 +55,7 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
   const [note, setNote] = useState('');
   const [group, setGroup] = useState('');
   const [model, setModel] = useState('');
-  const [parentValue, setParentValue] = useState('');
+  const [parentSelection, setParentSelection] = useState<Pick<PropertyTreeNode, 'id' | 'type'>>();
   const [devClass, setDevClass] = useState('any');
   const [ignoreOverrides, setIgnoreOverrides] = useState(false);
   const [rules, setRules] = useState(initialRules);
@@ -67,10 +68,12 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
   const models = catalog.mergedCatalog?.deviceTypesByClass[deviceGroup] ?? [];
   const deviceType = model || models[0] || '';
   const platform = deviceGroup === 'ap' || deviceGroup === 'switch' || deviceGroup === 'olg' ? deviceGroup : undefined;
-  const scopes = tree.isError ? [] : flattenTree(tree.data ?? []).filter((node) => node.id !== ROOT_PROPERTY_ID);
-  const parent = scopes.find((node) => `${node.type}:${node.id}` === parentValue);
+  const scopes = tree.isError ? [] : tree.data ?? [];
+  const parent = parentSelection && parentSelection.id !== ROOT_PROPERTY_ID
+    ? findTreeNode(scopes, parentSelection.type, parentSelection.id) : undefined;
+  const isUnassigned = isRoot && !parentSelection;
   const canSave = serial.trim() && name.trim() && groups.includes(deviceGroup) && models.includes(deviceType)
-    && (parent || (isRoot && !parentValue)) && (!includeConfiguration || platform);
+    && (parent || isUnassigned) && (!includeConfiguration || platform);
 
   const resetConfiguration = () => {
     setIncludeConfiguration(false);
@@ -169,26 +172,9 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
                       <RuleSelect label="Device Type" value={deviceType}
                         options={Object.fromEntries(models.map((value) => [value, value]))}
                         onChange={setModel} />
-                      <Field.Root required={!isRoot}>
-                        <Field.Label>Parent</Field.Label>
-                        <NativeSelect.Root size="sm">
-                          <NativeSelect.Field value={parentValue}
-                            onChange={(event) => setParentValue(event.target.value)}>
-                            <option value="" disabled={!isRoot}>
-                              {isRoot ? 'None' : tree.isLoading ? 'Loading scopes…' : 'Select a parent'}
-                            </option>
-                            <optgroup label="Properties">
-                              {scopes.filter((node) => node.type === 'property').map((node) =>
-                                <option key={node.id} value={`property:${node.id}`}>{node.name}</option>)}
-                            </optgroup>
-                            <optgroup label="Venues">
-                              {scopes.filter((node) => node.type === 'venue').map((node) =>
-                                <option key={node.id} value={`venue:${node.id}`}>{node.name}</option>)}
-                            </optgroup>
-                          </NativeSelect.Field>
-                          <NativeSelect.Indicator />
-                        </NativeSelect.Root>
-                      </Field.Root>
+                      <DeviceParentPicker scopes={scopes} selected={parent} isRoot={isRoot}
+                        isUnassigned={isUnassigned} isLoading={tree.isLoading}
+                        onSelect={(node) => setParentSelection(node && { id: node.id, type: node.type })} />
                       <RuleSelect label="Release Candidates Only" value={rules.rcOnly} options={inheritOptions}
                         onChange={(rcOnly) => setRules((current) => ({ ...current, rcOnly }))} />
                       <RrmEditorField value={rules.rrm} onChange={(rrm) => setRules((current) => ({ ...current, rrm }))} />

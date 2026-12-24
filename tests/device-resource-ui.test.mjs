@@ -58,6 +58,13 @@ const modelCatalog = {
 };
 const button = (label) => [...window.document.querySelectorAll('button')]
   .find((element) => (element.getAttribute('aria-label') || element.textContent.trim()) === label);
+const parentPicker = () => window.document.querySelector('button[aria-haspopup="dialog"]');
+
+async function openParentPicker() {
+  await until(() => assert.equal(parentPicker()?.disabled, false));
+  await act(async () => { parentPicker().click(); });
+  await until(() => assert.equal(parentPicker().getAttribute('aria-expanded'), 'true'));
+}
 
 async function until(assertion) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -315,11 +322,37 @@ function formResponse(request, onCreate) {
 
 test('ROOT can create unassigned inventory with configuration in one authenticated OWPROV request', async (t) => {
   let closed = false;
+  const createdDeviceKeys = [
+    ['single-device-overview', serial],
+    ['single-device-detail', serial.toUpperCase()],
+    ['device-record', 'AA:BB:CC:DD:EE:FF'],
+    ['device-computed-config', 'AA-BB-CC-DD-EE-FF'],
+  ];
+  const otherDeviceKey = ['single-device-overview', 'aabbccddee00'];
+  for (const key of [...createdDeviceKeys, otherDeviceKey]) {
+    queryClient.setQueryData(key, { beforeCreate: true });
+  }
+  const rootTree = { nodes: [{
+    id: '0000-0000-0000', type: 'property', name: 'Top Entity', children: scopeTree.nodes,
+  }] };
   const { requests } = await mount(t, h(CreateDeviceDialog, { isRoot: true, onClose: () => { closed = true; } }),
-    (request) => formResponse(request, ({ body }) => ({ data: { ...body, deviceConfiguration: 'config-id' } })));
+    (request) => request.url === 'properties/tree' ? { data: rootTree }
+      : formResponse(request, ({ body }) => ({ data: { ...body, deviceConfiguration: 'config-id' } })));
   await until(() => assert.ok(button('Create configuration for this device')));
   await enterText('Serial Number', 'AA:BB:CC:DD:EE:FF');
   await enterText('Name', 'Lobby AP');
+  await openParentPicker();
+  await until(() => assert.ok(button('Site')));
+  assert.equal(button('Top Entity')?.disabled, true);
+  await act(async () => { button('Collapse Top Entity').click(); });
+  assert.equal(button('Site'), undefined);
+  await act(async () => { button('Expand Top Entity').click(); });
+  await act(async () => { button('Site').click(); });
+  assert.equal(parentPicker().textContent.trim(), 'Site');
+  await openParentPicker();
+  await until(() => assert.ok(button('None')));
+  await act(async () => { button('None').click(); });
+  assert.equal(parentPicker().textContent.trim(), 'None');
   await act(async () => { button('Create configuration for this device').click(); });
   await act(async () => { button('Add Subsection').click(); });
   await act(async () => { button('Globals').click(); });
@@ -339,11 +372,19 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
   assert.equal(configuration.name, `device:${serial}`);
   assert.deepEqual(configuration.deviceTypes, [deviceType]);
   assert.ok(configuration.configuration.some(({ name }) => name === 'Globals'));
+  for (const key of createdDeviceKeys) {
+    assert.equal(queryClient.getQueryState(key)?.isInvalidated, true);
+  }
+  assert.equal(queryClient.getQueryState(otherDeviceKey)?.isInvalidated, false);
 });
 
 test('a denied device creation keeps the dialog open and revalidates the mounted fleet query', async (t) => {
   const fleetRevalidation = deferredResponse();
   let fleetRequests = 0;
+  const duplicateVenues = { nodes: [...scopeTree.nodes, {
+    id: 'other-site', type: 'property', name: 'Other Site',
+    children: [{ id: 'other-floor', type: 'venue', name: 'Floor', children: [] }],
+  }] };
   queryClient.setQueryData(['unrelated'], 'Unrelated cached data');
   queryClient.setQueryData(['scope-devices', 'venue', 'floor'], 'Previously authorized venue devices');
   const { requests } = await mount(t, h('div', null,
@@ -353,11 +394,12 @@ test('a denied device creation keeps the dialog open and revalidates the mounted
       if (request.url === 'fleet-devices') {
         return ++fleetRequests === 1 ? { data: 'Previously authorized fleet' } : fleetRevalidation.promise;
       }
+      if (request.url === 'properties/tree') return { data: duplicateVenues };
       return formResponse(request, () => ({
         status: 403, data: { ErrorDescription: '7: Access denied.', ErrorDetails: 'Inventory creation is not granted in this venue.' },
       }));
     });
-  await until(() => assert.ok(window.document.querySelector('option[value="venue:floor"]')));
+  await until(() => assert.equal(parentPicker()?.textContent.trim(), 'Select a parent'));
   await until(() => assert.equal(resourceView('fleet-devices').textContent, 'Previously authorized fleet'));
   const fleet = queryClient.getQueryCache().find({ queryKey: ['fleet-devices'] });
   await enterText('Serial Number', serial);
@@ -365,11 +407,18 @@ test('a denied device creation keeps the dialog open and revalidates the mounted
   const save = button('Save device');
   assert.equal(save.disabled, true);
   assert.equal(requests.some(({ method }) => method === 'post'), false);
-  const select = window.document.querySelector('option[value="venue:floor"]').closest('select');
+  await openParentPicker();
+  await until(() => assert.ok(button('Collapse Other Site')));
+  assert.equal(button('None'), undefined);
+  const otherSite = window.document.querySelector('[role="group"][aria-label="Other Site"]');
+  const venue = () => [...otherSite.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Floor');
+  await act(async () => { button('Collapse Other Site').click(); });
+  assert.equal(venue(), undefined);
+  await act(async () => { button('Expand Other Site').click(); });
   await act(async () => {
-    select.value = 'venue:floor';
-    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    venue().click();
   });
+  assert.equal(parentPicker().textContent.trim(), 'Floor');
   assert.equal(save.disabled, false);
   await act(async () => { window.document.getElementById(save.getAttribute('form')).requestSubmit(); });
   await until(() => assert.match(window.document.querySelector('[role=alert]')?.textContent ?? '', /Inventory creation is not granted/));
@@ -388,7 +437,7 @@ test('a denied device creation keeps the dialog open and revalidates the mounted
   assert.equal(queryClient.getMutationCache().getAll().at(-1).state.status, 'error');
   assert.match(window.document.querySelector('[role=alert]')?.textContent ?? '', /Inventory creation is not granted/);
   const [request] = requests.filter(({ method }) => method === 'post');
-  assert.equal(request.body.venue, 'floor');
+  assert.equal(request.body.venue, 'other-floor');
   assert.equal(request.body.entity, undefined);
   assert.equal(request.body.createObjects, undefined);
 });
