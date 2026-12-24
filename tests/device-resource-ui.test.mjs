@@ -37,7 +37,7 @@ const { output } = await build({
 const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
-const { DeviceWorkspace, CreateDeviceDialog, PropertiesPage, axiosProv, axiosMdu, axiosFms, queryClient,
+const { DeviceWorkspace, CreateDeviceDialog, DeviceFleetTable, PropertiesPage, axiosProv, axiosMdu, axiosFms, queryClient,
   clearAuthenticatedQueryCache, system, setApiToken } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
@@ -487,6 +487,51 @@ for (const scenario of [
   });
 }
 
+for (const [name, scope, id, resource, details, retry, result, label] of [
+  ['contacts', 'property', 'site', 'contact', { contacts: ['contact-id'] }, 'Retry contacts',
+    { contacts: [{ id: 'contact-id', name: 'Support Contact' }] }, 'Support Contact'],
+  ['locations', 'property', 'site', 'location', { locations: ['location-id'] }, 'Retry locations',
+    { locations: [{ id: 'location-id', name: 'Main Office' }] }, 'Main Office'],
+  ['venue location options', 'venue', 'floor', 'venue', {}, 'Retry location options',
+    { locations: [{ uuid: 'location-id', name: 'Main Office' }] }, 'Main Office'],
+]) {
+  test(`denied ${name} wait for manual Retry after the details workspace reloads`, async (t) => {
+    const detailsUrl = `${scope === 'property' ? 'entity' : 'venue'}/${id}?withExtendedInfo=true`;
+    const initialDenial = deferredResponse();
+    const parentRevalidation = deferredResponse();
+    const counts = new Map();
+    const count = (url) => counts.get(url) ?? 0;
+    await mount(t, h(Routes, null,
+      h(Route, { path: '/properties/:scopeType/:scopeId/:tab', element: h(PropertiesPage) })),
+    ({ url }) => {
+      counts.set(url, count(url) + 1);
+      if (url === resource) return count(url) === 1 ? initialDenial.promise : { data: result };
+      assert.ok(url === detailsUrl || url === 'properties/tree', url);
+      const data = url === detailsUrl ? { id, name: id === 'site' ? 'Site' : 'Floor', ...details } : scopeTree;
+      return count(url) === 1 ? { data } : parentRevalidation.promise.then(() => ({ data }));
+    }, `/properties/${scope}/${id}/details`);
+
+    await until(() => assert.equal(count(resource), 1));
+    await act(async () => { initialDenial.resolve({ status: 403, data: { message: 'Access denied' } }); });
+    await until(() => {
+      assert.equal(count(detailsUrl), 2);
+      assert.equal(button('Refresh scope'), undefined);
+    });
+    await act(async () => { parentRevalidation.resolve(); });
+    await until(() => {
+      assert.ok(button('Refresh scope'));
+      assert.ok(button(retry));
+    });
+    assert.equal(count(resource), 1);
+    await act(async () => { button(retry).click(); });
+    await until(() => {
+      assert.equal(count(resource), 2);
+      assert.ok(window.document.body.textContent.includes(label));
+      assert.equal(button(retry), undefined);
+    });
+  });
+}
+
 async function enterText(label, value) {
   const field = [...window.document.querySelectorAll('label')].find((element) => element.textContent === label);
   const input = window.document.getElementById(field.htmlFor);
@@ -624,6 +669,46 @@ test('a denied device creation keeps the dialog open and revalidates the mounted
   assert.equal(request.body.venue, 'other-floor');
   assert.equal(request.body.entity, undefined);
   assert.equal(request.body.createObjects, undefined);
+});
+
+test('Fleet polling pauses after access is denied and resumes after Retry succeeds', async (t) => {
+  const pollingTimers = new Map();
+  const setInterval = globalThis.setInterval;
+  const clearInterval = globalThis.clearInterval;
+  let nextTimer = -1;
+  t.mock.method(globalThis, 'setInterval', (callback, interval, ...args) => {
+    if (interval !== 15_000) return setInterval(callback, interval, ...args);
+    const timer = nextTimer--;
+    pollingTimers.set(timer, callback);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearInterval', (timer) => {
+    if (!pollingTimers.delete(timer)) clearInterval(timer);
+  });
+  const fleetData = { devices: [], totalCount: 0, totalPages: 1, pageIndex: 0, pageSize: 10 };
+  let accessDenied = false;
+  let fleetRequests = 0;
+  await mount(t, h(DeviceFleetTable), ({ url }) => {
+    assert.equal(url, 'devices');
+    fleetRequests++;
+    return accessDenied ? { status: 403, data: { message: 'Fleet access denied' } } : { data: fleetData };
+  }, '/devices');
+
+  await until(() => assert.equal(queryClient.getQueryState(['paginated-fleet-devices', 0, 10, false])?.status, 'success'));
+  assert.equal(pollingTimers.size, 1);
+  accessDenied = true;
+  await act(async () => { pollingTimers.values().next().value(); });
+  await until(() => assert.ok(button('Retry')));
+  assert.equal(fleetRequests, 2);
+  assert.equal(pollingTimers.size, 0);
+
+  accessDenied = false;
+  await act(async () => { button('Retry').click(); });
+  await until(() => assert.equal(button('Retry'), undefined));
+  assert.equal(fleetRequests, 3);
+  assert.equal(pollingTimers.size, 1);
+  await act(async () => { pollingTimers.values().next().value(); });
+  await until(() => assert.equal(fleetRequests, 4));
 });
 
 test('session teardown still clears protected queries and mutations', (t) => {
