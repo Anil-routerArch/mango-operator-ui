@@ -36,7 +36,8 @@ export const PropertiesPage: React.FC = () => {
   const scopeId = params.scopeId;
   const activeTab: PropertyTab = validTabs.includes(params.tab as PropertyTab) ? params.tab as PropertyTab : 'overview';
   const details = useScopeDetails(scopeType, scopeId);
-  const { data: nodes = [], isLoading, error: treeError, refetch } = usePropertyTree(undefined, details.isSuccess);
+  const { data: nodes = [], isLoading, isSuccess: treeReady, error: treeError, refetch } =
+    usePropertyTree(undefined, details.isSuccess);
   const { data: selectedDetails, error: detailsError } = details;
   const remove = useDeleteScope();
   const [createIntent, setCreateIntent] = useState<{ type: PropertyScopeType; parent: PropertyTreeNode }>();
@@ -50,7 +51,9 @@ export const PropertiesPage: React.FC = () => {
     selected={createIntent.parent}
     initialType={createIntent.type}
     contextual
-    parentAvailable={!detailsError && !treeError && Boolean(findTreeNode(nodes, createIntent.parent.type, createIntent.parent.id))}
+    parentAvailable={details.isSuccess && treeReady &&
+      scopeType === createIntent.parent.type && scopeId === createIntent.parent.id && Boolean(selected)}
+    parentChecking={isLoading || details.isLoading}
     onClose={() => setCreateIntent(undefined)}
     onCreated={(type, id) => {
       setCreateIntent(undefined);
@@ -58,6 +61,7 @@ export const PropertiesPage: React.FC = () => {
       navigate(`/properties/${type}/${encodeURIComponent(id)}/details`);
     }}
   /> : null;
+  const withCreateModal = (workspace: React.ReactNode) => <>{workspace}{createModal}</>;
 
   if (!params.scopeType && !params.scopeId) return <PropertyPortfolio />;
   if (!scopeType || !scopeId) return <Navigate to="/properties" replace />;
@@ -65,11 +69,11 @@ export const PropertiesPage: React.FC = () => {
     return <Navigate to={`/properties/${scopeType}/${encodeURIComponent(scopeId)}/overview`} replace />;
   }
   if (detailsError || treeError) {
-    return <><ResourceErrorState error={detailsError || treeError} onReturn={() => navigate('/properties')}
-      returnLabel="All Properties" onRetry={() => detailsError ? details.refetch() : refetch()} />{createModal}</>;
+    return withCreateModal(<ResourceErrorState error={detailsError || treeError} onReturn={() => navigate('/properties')}
+      returnLabel="All Properties" onRetry={() => detailsError ? details.refetch() : refetch()} />);
   }
-  if (isLoading || details.isLoading) return <Flex minH="430px" align="center" justify="center"><Spinner /></Flex>;
-  if (!selected) return <><ResourceErrorState onReturn={() => navigate('/properties')} returnLabel="All Properties" />{createModal}</>;
+  if (isLoading || details.isLoading) return withCreateModal(<Flex minH="430px" align="center" justify="center"><Spinner /></Flex>);
+  if (!selected) return withCreateModal(<ResourceErrorState onReturn={() => navigate('/properties')} returnLabel="All Properties" />);
 
   const open = (type: PropertyScopeType, id: string, tab: PropertyTab = 'overview') => navigate(`/properties/${type}/${encodeURIComponent(id)}/${tab}`);
   const refreshSelectedScope = async () => {
@@ -113,15 +117,14 @@ export const PropertiesPage: React.FC = () => {
       toaster.create({ title: 'Delete failed', description: parseApiError(error, 'OWPROV rejected the deletion'), type: 'error' });
     }
   };
-  return <>
+  return withCreateModal(<>
     <ScopeHeader node={selected} path={path} activeTab={activeTab} onNavigate={(tab) => open(selected.type, selected.id, tab)} onBreadcrumb={(node) => node ? open(node.type, node.id) : navigate('/properties')} onCreateProperty={() => setCreateIntent({ type: 'property', parent: { ...selected } })} onCreateVenue={() => setCreateIntent({ type: 'venue', parent: { ...selected } })} onDelete={deleteSelected} onRefresh={refreshSelectedScope} />
     {activeTab === 'overview' && <ScopeOverviewTab type={selected.type} id={selected.id} onOpenScope={(type, id) => open(type, id)} />}
     {activeTab === 'scopes' && <ScopeChildrenTab type={selected.type} id={selected.id} onOpen={(type, id) => open(type, id)} />}
     {activeTab === 'devices' && <ScopeDevicesTab key={`${selected.type}-${selected.id}`} type={selected.type} id={selected.id} venueOptions={venueOptions} />}
     {activeTab === 'configurations' && <ScopeConfigurationsTab scopeIds={collectScopeIds(selected)} selectedId={selected.id} />}
     {activeTab === 'details' && <ScopeDetailsTab key={`${selected.type}-${selected.id}`} type={selected.type} id={selected.id} ownerPropertyId={[...path].reverse().find((node) => node.type === 'property')?.id || ''} onDeleted={() => navigate('/properties')} />}
-    {createModal}
-  </>;
+  </>);
 };
 
 export default PropertiesPage;

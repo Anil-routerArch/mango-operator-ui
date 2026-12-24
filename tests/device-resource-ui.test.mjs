@@ -532,6 +532,88 @@ for (const [name, scope, id, resource, details, retry, result, label] of [
   });
 }
 
+test('contextual venue creation preserves its draft through a location denial and blocks a removed location', async (t) => {
+  const detailsUrl = 'venue/floor?withExtendedInfo=true';
+  const locationDenial = deferredResponse();
+  const parentRevalidation = deferredResponse();
+  const counts = new Map();
+  const count = (url) => counts.get(url) ?? 0;
+  const summary = { totalDevices: 0, onlineDevices: 0, offlineDevices: 0, unknownDevices: 0 };
+  const { requests } = await mount(t, h(Routes, null,
+    h(Route, { path: '/properties/:scopeType/:scopeId/:tab', element: h(PropertiesPage) })),
+  ({ url }) => {
+    counts.set(url, count(url) + 1);
+    if (url === 'venue') {
+      if (count(url) === 2) return locationDenial.promise;
+      return { data: { locations: count(url) === 1 ? [{ uuid: 'old-location', name: 'Old Location' }] : [] } };
+    }
+    if (url === 'venues/floor/overview') return { data: { children: [], summary } };
+    if (url === 'venue/0' || url === 'venue/new-venue?withExtendedInfo=true') {
+      return { data: { id: 'new-venue', name: 'Lab' } };
+    }
+    assert.ok(url === detailsUrl || url === 'properties/tree', url);
+    const data = url === detailsUrl ? { id: 'floor', name: 'Floor', entity: 'site' } : scopeTree;
+    return count(url) === 2 ? parentRevalidation.promise.then(() => ({ data })) : { data };
+  }, '/properties/venue/floor/overview');
+
+  await until(() => assert.ok(button('Venue')));
+  await act(async () => { button('Venue').click(); });
+  const name = window.document.querySelector('input[maxlength="128"]');
+  const description = window.document.querySelector('textarea');
+  const location = window.document.querySelector('select[aria-label="Location"]');
+  await until(() => assert.ok(location.querySelector('option[value="old-location"]')));
+  await act(async () => {
+    for (const [field, value] of [[name, 'Lab'], [description, 'Draft description']]) {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
+      field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }
+    location.value = 'old-location';
+    location.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(button('Save').disabled, false);
+
+  await act(async () => {
+    void queryClient.invalidateQueries({ queryKey: ['available-venue-locations', 'floor'] });
+  });
+  await until(() => assert.equal(count('venue'), 2));
+  await act(async () => { locationDenial.resolve({ status: 403, data: { message: 'Location access denied' } }); });
+  await until(() => {
+    assert.equal(count(detailsUrl), 2);
+    assert.equal(button('Refresh scope'), undefined);
+    assert.equal(button('Save').disabled, true);
+    assert.equal(window.document.querySelector('input[maxlength="128"]'), name);
+    assert.equal(name.value, 'Lab');
+    assert.equal(description.value, 'Draft description');
+  });
+  await act(async () => { parentRevalidation.resolve(); });
+  await until(() => {
+    assert.ok(button('Refresh scope'));
+    assert.ok(button('Retry location options'));
+  });
+  assert.equal(count('venue'), 2);
+  assert.equal(button('Save').disabled, true);
+
+  await act(async () => { button('Retry location options').click(); });
+  await until(() => assert.equal(button('Retry location options'), undefined));
+  assert.equal(location.value, 'old-location');
+  assert.equal(location.selectedOptions[0].disabled, true);
+  assert.equal(button('Save').disabled, true);
+  assert.equal(requests.some(({ method }) => method === 'post'), false);
+
+  await act(async () => {
+    location.value = '';
+    location.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(button('Save').disabled, false);
+  await act(async () => { button('Save').click(); });
+  const create = requests.find(({ method }) => method === 'post');
+  assert.equal(create?.url, 'venue/0');
+  assert.equal(create?.body.parent, 'floor');
+  assert.equal(create?.body.location, '');
+  assert.equal(create?.body.name, 'Lab');
+  assert.equal(create?.body.description, 'Draft description');
+});
+
 async function enterText(label, value) {
   const field = [...window.document.querySelectorAll('label')].find((element) => element.textContent === label);
   const input = window.document.getElementById(field.htmlFor);
