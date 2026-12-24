@@ -272,6 +272,51 @@ test('device workspace renders the backend denial without waiting for gateway te
   await act(async () => { button('Back to Device Fleet').click(); });
 });
 
+test('a denied device configuration stays visible after the workspace reloads and can be retried manually', async (t) => {
+  const inventoryUrl = `inventory/${serial}?withExtendedInfo=true`;
+  const configUrl = 'configuration/config-id?withExtendedInfo=true';
+  const inventory = { serialNumber: serial, name: 'Lobby AP', deviceConfiguration: 'config-id' };
+  const overviewRevalidation = deferredResponse();
+  let inventoryRequests = 0;
+  let configurationRequests = 0;
+  await mount(t, h(DeviceWorkspace, { serialNumber: serial }), ({ url }) => {
+    if (url === inventoryUrl) {
+      return ++inventoryRequests === 1 ? { data: inventory } : overviewRevalidation.promise;
+    }
+    if (url === configUrl) {
+      return ++configurationRequests === 1
+        ? { status: 403, data: { ErrorDescription: 'Access denied' } }
+        : { data: { id: 'config-id', configuration: [] } };
+    }
+    return { data: {} };
+  }, `/devices?serial=${serial}`);
+
+  await until(() => assert.ok(button('Configuration')));
+  await act(async () => { button('Configuration').click(); });
+  await until(() => assert.ok(button('Device-Specific Configuration')));
+  await act(async () => { button('Device-Specific Configuration').click(); });
+  await until(() => {
+    assert.equal(inventoryRequests, 2);
+    assert.match(window.document.body.textContent, /Loading device .* telemetry/);
+    assert.equal(button('Device-Specific Configuration'), undefined);
+  });
+  await act(async () => { overviewRevalidation.resolve({ data: inventory }); });
+  await until(() => {
+    assert.match(window.document.body.textContent, /Failed to load configuration template/);
+    assert.ok(button('Retry'));
+  });
+  assert.equal(configurationRequests, 1);
+  assert.equal(inventoryRequests, 2);
+
+  await act(async () => { button('Retry').click(); });
+  await until(() => {
+    assert.equal(configurationRequests, 2);
+    assert.equal(queryClient.getQueryState(['modular-configuration-device', 'config-id'])?.status, 'success');
+    assert.doesNotMatch(window.document.body.textContent, /Failed to load configuration template/);
+  });
+  assert.equal(inventoryRequests, 2);
+});
+
 for (const [scope, resource] of [['property', 'entity'], ['venue', 'venue']]) {
   test(`direct ${scope} links display the OWPROV denial without loading the scope workspace`, async (t) => {
     const { requests } = await mount(t, h(Routes, null,
