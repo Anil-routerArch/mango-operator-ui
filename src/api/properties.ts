@@ -412,7 +412,7 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
       const { data } = await axiosMdu.get<ScopeOverview>(`${collection}/${encodeURIComponent(id!)}/overview`);
       return data;
     },
-    enabled: Boolean(type && id),
+    enabled: (query) => Boolean(type && id) && !isAuthorizationError(query.state.error),
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 15_000),
     refetchIntervalInBackground: false,

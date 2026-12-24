@@ -348,6 +348,60 @@ test('a denied property hierarchy renders its backend response without retrying 
   assert.equal(requests.filter(({ url }) => url === 'properties/tree').length, 1);
 });
 
+test('a denied scope overview waits for explicit Retry after the property workspace reloads', async (t) => {
+  const detailsUrl = 'entity/site?withExtendedInfo=true';
+  const treeUrl = 'properties/tree';
+  const overviewUrl = 'properties/site/overview';
+  const overviewDenied = deferredResponse();
+  const parentRevalidation = deferredResponse();
+  const requests = new Map();
+  const count = (url) => requests.get(url) ?? 0;
+  await mount(t, h(Routes, null,
+    h(Route, { path: '/properties/:scopeType/:scopeId/:tab', element: h(PropertiesPage) })),
+  ({ url }) => {
+    requests.set(url, count(url) + 1);
+    if (url === overviewUrl) {
+      if (count(overviewUrl) === 1) return overviewDenied.promise;
+      return { data: {
+        children: [],
+        summary: { totalDevices: 2, onlineDevices: 1, offlineDevices: 0, unknownDevices: 1 },
+        dataQuality: { state: 'partial' },
+      } };
+    }
+    assert.ok(url === detailsUrl || url === treeUrl, url);
+    const data = url === detailsUrl ? { id: 'site', name: 'Site' } : scopeTree;
+    return count(url) === 1 ? { data } : parentRevalidation.promise.then(() => ({ data }));
+  }, '/properties/property/site/overview');
+
+  await until(() => {
+    assert.equal(count(overviewUrl), 1);
+    assert.ok(button('Refresh scope'));
+  });
+  await act(async () => {
+    overviewDenied.resolve({ status: 403, data: { message: 'Scope inventory access denied' } });
+  });
+  await until(() => {
+    assert.equal(count(detailsUrl), 2);
+    assert.equal(count(treeUrl), 2);
+    assert.equal(button('Refresh scope'), undefined);
+  });
+  await act(async () => { parentRevalidation.resolve(); });
+  await until(() => {
+    assert.ok(button('Refresh scope'));
+    assert.match(window.document.body.textContent, /Could not load this scope overview/);
+  });
+  assert.equal(count(overviewUrl), 1);
+
+  await act(async () => { button('Retry').click(); });
+  await until(() => {
+    assert.equal(count(overviewUrl), 2);
+    assert.match(window.document.body.textContent, /Some current Device statuses are unavailable/);
+    assert.doesNotMatch(window.document.body.textContent, /Could not load this scope overview/);
+  });
+  assert.equal(count(detailsUrl), 2);
+  assert.equal(count(treeUrl), 2);
+});
+
 async function enterText(label, value) {
   const field = [...window.document.querySelectorAll('label')].find((element) => element.textContent === label);
   const input = window.document.getElementById(field.htmlFor);
