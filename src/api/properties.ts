@@ -351,7 +351,7 @@ export const useOwprovRawTree = (enabled = true) =>
       return data;
     },
     staleTime: 60_000,
-    retry: 1,
+    retry: retryScopeRequest,
     enabled,
   });
 
@@ -386,8 +386,8 @@ export const usePropertyPortfolio = (enabled = true) =>
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 30_000),
     refetchIntervalInBackground: false,
-    retry: 1,
-    enabled,
+    retry: retryScopeRequest,
+    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
   });
 
 export const usePropertyMap = (enabled = true) =>
@@ -400,8 +400,8 @@ export const usePropertyMap = (enabled = true) =>
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 60_000),
     refetchIntervalInBackground: false,
-    retry: 1,
-    enabled,
+    retry: retryScopeRequest,
+    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
   });
 
 export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>

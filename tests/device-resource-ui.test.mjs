@@ -38,7 +38,7 @@ const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
 const { DeviceWorkspace, CreateDeviceDialog, DeviceFleetTable, PropertiesPage, ScopeDevicesTab, axiosProv, axiosMdu, axiosFms, queryClient,
-  clearAuthenticatedQueryCache, system, setApiToken } =
+  clearAuthenticatedQueryCache, system, setApiToken, useOwprovRawTree, usePropertyPortfolio, usePropertyMap } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -906,6 +906,57 @@ for (const list of ['Fleet', 'Scoped Devices']) {
         devices: [], totalCount: 0, totalPages: 1, pageIndex: 0, pageSize: 25,
         summary: summary(0), dataQuality: { state: 'complete' },
       } }); });
+    }
+  });
+}
+
+for (const [name, url, useResource, interval] of [
+  ['Raw hierarchy', 'entity?getTree=true', useOwprovRawTree, 0],
+  ['Property Portfolio', 'properties/portfolio', usePropertyPortfolio, 30_000],
+  ['Property Map', 'properties/map', usePropertyMap, 60_000],
+]) {
+  test(`${name} skips automatic retries after authorization denial and allows manual recovery`, async (t) => {
+    const pollingTimers = new Map();
+    if (interval) {
+      const setInterval = globalThis.setInterval;
+      const clearInterval = globalThis.clearInterval;
+      let nextTimer = -1;
+      t.mock.method(globalThis, 'setInterval', (callback, delay, ...args) => {
+        if (delay !== interval) return setInterval(callback, delay, ...args);
+        const timer = nextTimer--;
+        pollingTimers.set(timer, callback);
+        return timer;
+      });
+      t.mock.method(globalThis, 'clearInterval', (timer) => {
+        if (!pollingTimers.delete(timer)) clearInterval(timer);
+      });
+    }
+    let status = 403;
+    let fetches = 0;
+    function PropertyQueryView() {
+      const result = useResource();
+      return result.isError ? h('button', { onClick: () => result.refetch() }, 'Retry property data')
+        : h('p', null, result.isSuccess ? 'Property data loaded' : 'Loading property data');
+    }
+    await mount(t, h(PropertyQueryView), (request) => {
+      assert.equal(request.url, url);
+      fetches++;
+      if (status === 403) return { status, data: { message: 'Access denied' } };
+      if (fetches === 2) return { status: 503, data: { message: 'Temporarily unavailable' } };
+      return { data: scopeTree };
+    });
+    await until(() => assert.ok(button('Retry property data')));
+    assert.equal(fetches, 1);
+    assert.equal(pollingTimers.size, 0);
+
+    status = 200;
+    await act(async () => { button('Retry property data').click(); });
+    await until(() => assert.match(window.document.body.textContent, /Property data loaded/));
+    assert.equal(fetches, 3);
+    if (interval) {
+      assert.equal(pollingTimers.size, 1);
+      await act(async () => { pollingTimers.values().next().value(); });
+      await until(() => assert.equal(fetches, 4));
     }
   });
 }
