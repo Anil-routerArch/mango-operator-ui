@@ -402,6 +402,91 @@ test('a denied scope overview waits for explicit Retry after the property worksp
   assert.equal(count(treeUrl), 2);
 });
 
+for (const scenario of [
+  {
+    tab: 'devices',
+    url: 'properties/site/devices',
+    denial: /Device records are unavailable because access was denied/,
+    retry: 'Refresh Devices',
+    recovered: /No Devices found/,
+  },
+  {
+    tab: 'configurations',
+    url: 'configuration?withExtendedInfo=true&limit=500&offset=0',
+    denial: /Could not load Configurations/,
+    retry: 'Retry',
+    recovered: /No scoped Configurations/,
+  },
+]) {
+  test(`denied scoped ${scenario.tab} wait for manual recovery after the workspace reloads`, async (t) => {
+    const reconciliationTimers = new Map();
+    if (scenario.tab === 'devices') {
+      const setInterval = window.setInterval.bind(window);
+      const clearInterval = window.clearInterval.bind(window);
+      let nextTimer = -1;
+      t.mock.method(window, 'setInterval', (callback, interval, ...args) => {
+        if (interval !== 15_000) return setInterval(callback, interval, ...args);
+        const timer = nextTimer--;
+        reconciliationTimers.set(timer, callback);
+        return timer;
+      });
+      t.mock.method(window, 'clearInterval', (timer) => {
+        if (!reconciliationTimers.delete(timer)) clearInterval(timer);
+      });
+    }
+
+    const detailsUrl = 'entity/site?withExtendedInfo=true';
+    const treeUrl = 'properties/tree';
+    const overviewUrl = 'properties/site/overview';
+    const initialDenial = deferredResponse();
+    const parentRevalidation = deferredResponse();
+    const requests = new Map();
+    const count = (url) => requests.get(url) ?? 0;
+    const summary = { totalDevices: 0, onlineDevices: 0, offlineDevices: 0, unknownDevices: 0, statusMeasuredFor: 0 };
+    const dataQuality = { state: 'complete' };
+    const response = scenario.tab === 'devices'
+      ? { devices: [], totalCount: 0, pageIndex: 0, pageSize: 25, totalPages: 1, summary, dataQuality }
+      : { configurations: [] };
+    await mount(t, h(Routes, null,
+      h(Route, { path: '/properties/:scopeType/:scopeId/:tab', element: h(PropertiesPage) })),
+    ({ url }) => {
+      requests.set(url, count(url) + 1);
+      if (url === scenario.url) return count(url) === 1 ? initialDenial.promise : { data: response };
+      if (url === overviewUrl) return { data: { children: [], summary, dataQuality } };
+      assert.ok(url === detailsUrl || url === treeUrl, url);
+      const data = url === detailsUrl ? { id: 'site', name: 'Site' } : scopeTree;
+      return count(url) === 1 ? { data } : parentRevalidation.promise.then(() => ({ data }));
+    }, `/properties/property/site/${scenario.tab}`);
+
+    await until(() => {
+      assert.equal(count(scenario.url), 1);
+      assert.ok(button('Refresh scope'));
+      if (scenario.tab === 'devices') assert.equal(reconciliationTimers.size, 1);
+    });
+    await act(async () => { initialDenial.resolve({ status: 403, data: { message: 'Access denied' } }); });
+    await until(() => {
+      assert.equal(count(detailsUrl), 2);
+      assert.equal(count(treeUrl), 2);
+      assert.equal(button('Refresh scope'), undefined);
+    });
+    await act(async () => { parentRevalidation.resolve(); });
+    await until(() => {
+      assert.ok(button('Refresh scope'));
+      assert.match(window.document.body.textContent, scenario.denial);
+    });
+    assert.equal(count(scenario.url), 1);
+    assert.equal(reconciliationTimers.size, 0);
+
+    await act(async () => { button(scenario.retry).click(); });
+    await until(() => {
+      assert.equal(count(scenario.url), 2);
+      assert.match(window.document.body.textContent, scenario.recovered);
+      assert.doesNotMatch(window.document.body.textContent, scenario.denial);
+      if (scenario.tab === 'devices') assert.equal(reconciliationTimers.size, 1);
+    });
+  });
+}
+
 async function enterText(label, value) {
   const field = [...window.document.querySelectorAll('label')].find((element) => element.textContent === label);
   const input = window.document.getElementById(field.htmlFor);

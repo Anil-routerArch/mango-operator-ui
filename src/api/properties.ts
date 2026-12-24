@@ -434,7 +434,7 @@ export const useScopedDevices = (
       );
       return requireCompleteScopedDevicesResponse(data);
     },
-    enabled: Boolean(type && id) && options.enabled !== false,
+    enabled: (query) => Boolean(type && id) && options.enabled !== false && !isAuthorizationError(query.state.error),
     placeholderData: (previous) => previous,
     staleTime: 30_000,
     refetchInterval: options.refetchInterval ?? false,
@@ -638,7 +638,7 @@ export const useScopedConfigurations = (scopeIds: string[]) =>
       );
       return { configurations, retrievedCount: authorizedConfigurations.length, complete };
     },
-    enabled: scopeIds.length > 0,
+    enabled: (query) => scopeIds.length > 0 && !isAuthorizationError(query.state.error),
     staleTime: 30_000,
   });
 

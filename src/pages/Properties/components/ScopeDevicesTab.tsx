@@ -70,12 +70,13 @@ export const ScopeDevicesTab: React.FC<{ type: PropertyScopeType; id: string; ve
   // this query. Keep authoritative inventory reconciliation on an independent
   // timer so sustained visible-Device telemetry cannot postpone it forever.
   useEffect(() => {
+    if (tableAuthorizationError) return;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void refetch({ cancelRefetch: false });
     }, SCOPED_DEVICE_RECONCILIATION_INTERVAL);
     return () => window.clearInterval(timer);
-  }, [refetch]);
+  }, [refetch, tableAuthorizationError]);
 
   useEffect(() => {
     if (isPlaceholderData || !retainedTableData) return;
