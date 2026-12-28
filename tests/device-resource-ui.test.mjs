@@ -272,6 +272,50 @@ test('device workspace renders the backend denial without waiting for gateway te
   await act(async () => { button('Back to Device Fleet').click(); });
 });
 
+test('denied command history stays idle after Device Workspace revalidation and recovers on Retry', async (t) => {
+  const inventoryUrl = `inventory/${serial}?withExtendedInfo=true`;
+  const commandsUrl = `devices/${serial}/commands?newest=true&limit=25`;
+  const inventory = { serialNumber: serial, name: 'Lobby AP' };
+  const overviewRevalidation = deferredResponse();
+  let inventoryRequests = 0;
+  let commandsRequests = 0;
+  let commandsAllowed = false;
+  await mount(t, h(DeviceWorkspace, { serialNumber: serial }), ({ url }) => {
+    if (url === inventoryUrl) {
+      return ++inventoryRequests === 1 ? { data: inventory } : overviewRevalidation.promise;
+    }
+    if (url === commandsUrl) {
+      commandsRequests++;
+      return commandsAllowed
+        ? { data: { commands: [] } }
+        : { status: 403, data: { ErrorDescription: 'Command history access denied' } };
+    }
+    return { data: {} };
+  }, `/devices?serial=${serial}`);
+
+  await until(() => {
+    assert.equal(inventoryRequests, 2);
+    assert.match(window.document.body.textContent, /Loading device .* telemetry/);
+    assert.equal(button('Commands'), undefined);
+  });
+  await act(async () => { overviewRevalidation.resolve({ data: inventory }); });
+  await until(() => {
+    assert.match(window.document.body.textContent, /Command history access denied/);
+    assert.ok(button('Retry'));
+  });
+  assert.equal(commandsRequests, 1);
+  assert.equal(inventoryRequests, 2);
+
+  commandsAllowed = true;
+  await act(async () => { button('Retry').click(); });
+  await until(() => {
+    assert.match(window.document.body.textContent, /No command history found/);
+    assert.doesNotMatch(window.document.body.textContent, /Command history access denied/);
+  });
+  assert.equal(commandsRequests, 2);
+  assert.equal(inventoryRequests, 2);
+});
+
 test('a denied device configuration stays visible after the workspace reloads and can be retried manually', async (t) => {
   const inventoryUrl = `inventory/${serial}?withExtendedInfo=true`;
   const configUrl = 'configuration/config-id?withExtendedInfo=true';

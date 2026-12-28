@@ -904,7 +904,8 @@ export const useDeviceHealthChecks = (
   return useQuery({
     queryKey: ['device-healthchecks', serialNumber, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceHealthChecks(serialNumber, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber) && enabled,
+    enabled: protectedEnabled(Boolean(serialNumber) && enabled),
+    retry: protectedRetry(),
     staleTime: 15000,
   });
 };
@@ -938,7 +939,8 @@ export const useDeviceCommands = (
   return useQuery({
     queryKey: ['device-commands', serialNumber, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceCommands(serialNumber, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber) && enabled,
+    enabled: protectedEnabled(Boolean(serialNumber) && enabled),
+    retry: protectedRetry(),
     staleTime: 15000,
   });
 };
@@ -970,7 +972,8 @@ export const useDeviceLogs = (
   return useQuery({
     queryKey: ['device-logs', serialNumber, logType, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceLogs(serialNumber, logType, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber) && enabled,
+    enabled: protectedEnabled(Boolean(serialNumber) && enabled),
+    retry: protectedRetry(),
     staleTime: 15000,
   });
 };
