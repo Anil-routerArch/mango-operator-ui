@@ -93,6 +93,13 @@ export const ScopeEditorModal: React.FC<Props> = ({
         </Flex>
         <VStack p={6} align="stretch" gap={5}>
           {parentChecking ? <Text role="status" fontSize="12px">Checking parent access…</Text> : !parentAvailable && <Box role="alert" px={4} py={3} border="1px solid #fdba74" borderRadius="7px" bg="#fff7ed"><Text fontSize="12px" fontWeight="700" color="#9a3412">The selected parent is no longer available.</Text><Text mt={1} fontSize="11px" color="#9a3412">Close this dialog and choose another parent. Your current input has not been submitted.</Text></Box>}
+          {!parentChecking && parentAvailable && type && !allowedTypes.includes(type) && (
+            <Box role="alert" px={4} py={3} border="1px solid #fdba74" borderRadius="7px" bg="#fff7ed">
+              <Text fontSize="12px" color="#9a3412">
+                The selected parent no longer allows child {type === 'property' ? 'properties' : 'venues'}.
+              </Text>
+            </Box>
+          )}
           <Text fontSize="16px" fontWeight="700">Details</Text>
           {!contextual && <SimpleGrid columns={{ base: 1, md: 2 }} gap={4}><Box><Text fontSize="11px" fontWeight="700" mb={1}>Type *</Text><chakra.select value={type || ''} onChange={(e) => setType(e.target.value as PropertyScopeType)} disabled={allowedTypes.length <= 1 || !parentAvailable} h="40px" px={3} border="1px solid" borderColor={themeColors.input.border} borderRadius="5px"><option value="" disabled>Select type</option>{allowedTypes.map((allowedType) => <option key={allowedType} value={allowedType}>{allowedType === 'property' ? 'Property' : 'Venue'}</option>)}</chakra.select></Box><Box><Text fontSize="11px" fontWeight="700" mb={1}>Parent {type === 'property' ? 'Property' : 'scope'} *</Text><Input value={selectedParent ? `${selectedParent.name} (${selectedParent.type === 'property' ? 'Property' : 'Venue'})` : ''} disabled /></Box></SimpleGrid>}
           {type === 'property' ? <>

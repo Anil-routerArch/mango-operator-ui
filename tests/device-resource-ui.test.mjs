@@ -318,20 +318,33 @@ test('a denied device configuration stays visible after the workspace reloads an
 });
 
 for (const [scope, resource] of [['property', 'entity'], ['venue', 'venue']]) {
-  test(`direct ${scope} links display the OWPROV denial without loading the scope workspace`, async (t) => {
+  test(`direct ${scope} links show a stable denial and recover on Retry`, async (t) => {
+    let allowed = false;
+    const overviewUrl = `${scope === 'property' ? 'properties' : 'venues'}/outside/overview`;
     const { requests } = await mount(t, h(Routes, null,
       h(Route, { path: '/properties/:scopeType/:scopeId/:tab', element: h(PropertiesPage) }),
       h(Route, { path: '/properties', element: h('h1', null, 'Authorized properties') })),
       ({ service, url }) => {
-        if (service === 'mdu' && url === 'properties/tree') return { data: scopeTree };
+        if (service === 'mdu' && url === 'properties/tree') {
+          return { data: { nodes: [{ id: 'outside', type: scope, name: 'Recovered scope', children: [] }] } };
+        }
+        if (url === overviewUrl) return { data: {
+          children: [], summary: { totalDevices: 0, onlineDevices: 0, offlineDevices: 0, unknownDevices: 0 },
+        } };
         assert.equal(url, `${resource}/outside?withExtendedInfo=true`);
+        if (allowed) return { data: { id: 'outside', name: 'Recovered scope' } };
         return { status: 403, data: { ErrorDescription: '7: Access denied.', ErrorDetails: 'The requested scope is not assigned.' } };
       }, `/properties/${scope}/outside/overview`);
     await until(() => assert.match(window.document.querySelector('[role=alert]')?.textContent ?? '', /scope is not assigned/));
     assert.equal(requests.filter(({ service }) => service === 'prov').length, 1);
     assert.equal(requests.some(({ service }) => service === 'mdu'), false);
-    await act(async () => { button('All Properties').click(); });
-    assert.match(window.document.body.textContent, /Authorized properties/);
+    await act(async () => { await delay(50); });
+    assert.equal(requests.length, 1);
+    allowed = true;
+    await act(async () => { button('Retry').click(); });
+    await until(() => assert.match(window.document.body.textContent, /Current snapshot/));
+    assert.equal(requests.filter(({ service }) => service === 'prov').length, 2);
+    assert.equal(requests.filter(({ url }) => url === 'properties/tree').length, 1);
   });
 }
 
@@ -613,6 +626,108 @@ test('contextual venue creation preserves its draft through a location denial an
   assert.equal(create?.body.name, 'Lab');
   assert.equal(create?.body.description, 'Draft description');
 });
+
+for (const outcome of ['denied', 'removed', 'ineligible', 'eligible']) {
+  test(`contextual property draft survives parent revalidation when the parent is ${outcome}`, async (t) => {
+    const denial = deferredResponse();
+    const parent = deferredResponse();
+    const hierarchy = deferredResponse();
+    const detailsUrl = 'entity/site?withExtendedInfo=true';
+    const details = { id: 'site', name: 'Site', operatorId: 'operator-id' };
+    let detailCalls = 0;
+    let treeCalls = 0;
+    const { requests } = await mount(t, h(Routes, null,
+      h(Route, { path: '/properties/:scopeType/:scopeId/:tab', element: h('div', null,
+        h(PropertiesPage), h(ObservedResource, { name: 'protected-read', client: axiosProv })) })),
+    ({ url, method }) => {
+      if (url === 'protected-read') return denial.promise;
+      if (url === detailsUrl) return ++detailCalls === 1 ? { data: details } : parent.promise;
+      if (url === 'properties/tree') return ++treeCalls === 1 ? { data: scopeTree } : hierarchy.promise;
+      if (url === 'properties/site/overview') return { data: { children: [], summary: {} } };
+      if (method === 'post') return { data: { id: 'new-property' } };
+      if (url === 'entity/new-property?withExtendedInfo=true') return { data: { id: 'new-property', name: 'Child' } };
+      assert.fail(`Unexpected request: ${url}`);
+    }, '/properties/property/site/overview');
+
+    await until(() => assert.ok(button('Property')));
+    await act(async () => { button('Property').click(); });
+    if (outcome === 'eligible') {
+      const initialName = window.document.querySelector('input[maxlength="128"]');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(initialName), 'value').set.call(initialName, 'Discard this draft');
+        initialName.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+      assert.equal(button('Save').disabled, false);
+      await act(async () => { button('Close').click(); });
+      await act(async () => { button('Property').click(); });
+      assert.equal(window.document.querySelector('input[maxlength="128"]').value, '');
+      assert.equal(button('Save').disabled, true);
+    }
+    const name = window.document.querySelector('input[maxlength="128"]');
+    const description = window.document.querySelector('textarea');
+    const rrm = [...window.document.querySelectorAll('select')]
+      .find((select) => select.options.length === 2 && select.querySelector('option[value="no"]'));
+    async function fillDraft() {
+      await act(async () => {
+        for (const [field, value] of [[name, 'Child'], [description, 'Draft description']]) {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
+          field.dispatchEvent(new window.Event('input', { bubbles: true }));
+        }
+        rrm.value = 'no';
+        rrm.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+    }
+    await fillDraft();
+    assert.equal(button('Save').disabled, false);
+    const assertDraft = () => {
+      assert.equal(window.document.querySelector('input[maxlength="128"]'), name);
+      assert.equal(name.value, 'Child');
+      assert.equal(description.value, 'Draft description');
+      assert.equal(rrm.value, 'no');
+      assert.match(window.document.body.textContent, /Create Sub-Property/);
+    };
+    const assertSaveBlocked = async () => {
+      const save = button('Save');
+      assert.equal(save.disabled, true);
+      await act(async () => {
+        name.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        save.click();
+      });
+      assert.equal(requests.some(({ method }) => method === 'post'), false);
+    };
+    await act(async () => { denial.resolve({ status: 403 }); });
+    await until(() => assert.match(window.document.body.textContent, /Checking parent access/));
+    assertDraft();
+    await assertSaveBlocked();
+    await act(async () => {
+      parent.resolve(outcome === 'denied' ? { status: 403, data: { message: 'Parent denied' } }
+        : { data: outcome === 'ineligible' ? { ...details, operatorId: '' } : details });
+      hierarchy.resolve({ data: outcome === 'removed' ? { nodes: [] } : scopeTree });
+    });
+    await until(() => {
+      assert.doesNotMatch(window.document.body.textContent, /Checking parent access/);
+      if (outcome === 'denied') assert.match(window.document.body.textContent, /Parent denied/);
+      if (outcome === 'removed') assert.match(window.document.body.textContent, /selected parent is no longer available/);
+      if (outcome === 'ineligible') assert.match(window.document.body.textContent, /selected parent no longer allows child properties/);
+    });
+    assertDraft();
+
+    if (outcome !== 'eligible') {
+      await assertSaveBlocked();
+      return;
+    }
+
+    assert.equal(button('Save').disabled, false);
+    await act(async () => { button('Save').click(); });
+    const posts = requests.filter(({ method }) => method === 'post');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].url, 'entity/0');
+    assert.equal(posts[0].body.parent, 'site');
+    assert.equal(posts[0].body.name, 'Child');
+    assert.equal(posts[0].body.description, 'Draft description');
+    assert.equal(posts[0].body.deviceRules.rrm, 'no');
+  });
+}
 
 async function enterText(label, value) {
   const field = [...window.document.querySelectorAll('label')].find((element) => element.textContent === label);
@@ -1013,6 +1128,59 @@ test('portfolio panel remount keeps its scope denial until explicit Retry', asyn
   await act(async () => { button('Retry details').click(); });
   await until(() => assert.equal(button('Retry details'), undefined));
   assert.equal(detailsRequests, 2);
+});
+
+test('an explicitly selected Portfolio scope stays denied through a delayed hierarchy reload', async (t) => {
+  const hierarchyReload = deferredResponse();
+  const tree = { nodes: [...scopeTree.nodes,
+    { id: 'other', type: 'property', name: 'Other', children: [] },
+  ] };
+  let hierarchyRequests = 0;
+  let deniedRequests = 0;
+  let otherRequests = 0;
+  await mount(t, h(Routes, null, h(Route, { path: '/properties', element: h(PropertiesPage) })), ({ url }) => {
+    if (url === 'properties/tree') {
+      return ++hierarchyRequests === 1 ? { data: tree } : hierarchyReload.promise;
+    }
+    if (url === 'properties/portfolio' || url === 'properties/map') {
+      return { data: { nodes: url === 'properties/map' ? [] : tree.nodes,
+        summary: { totalDevices: 0, onlineDevices: 0, offlineDevices: 0, unknownDevices: 0 },
+        dataQuality: { state: 'complete' },
+      } };
+    }
+    if (url === 'venue/floor?withExtendedInfo=true') {
+      deniedRequests++;
+      return { status: 403, data: { message: 'Access denied' } };
+    }
+    if (url === 'entity/other?withExtendedInfo=true') {
+      otherRequests++;
+      return { data: { id: 'other', name: 'Other', description: 'Authorized details' } };
+    }
+    assert.equal(url, 'entity/site?withExtendedInfo=true');
+    return { data: { id: 'site', name: 'Site' } };
+  }, '/properties');
+
+  await until(() => assert.ok(window.document.getElementById('property-row-venue-floor')));
+  await act(async () => { window.document.getElementById('property-row-venue-floor').click(); });
+  await until(() => {
+    assert.equal(hierarchyRequests, 2);
+    assert.equal(button('Open Venue'), undefined);
+  });
+  assert.equal(deniedRequests, 1);
+  await act(async () => { hierarchyReload.resolve({ data: tree }); });
+  await until(() => {
+    assert.ok(button('Open Venue'));
+    assert.ok(button('Retry details'));
+  });
+  assert.equal(deniedRequests, 1);
+  assert.equal(hierarchyRequests, 2);
+  await act(async () => { window.document.getElementById('property-row-property-other').click(); });
+  await until(() => {
+    assert.equal(otherRequests, 1);
+    assert.equal(button('Retry details'), undefined);
+  });
+  assert.equal(deniedRequests, 1);
+  assert.equal(hierarchyRequests, 2);
 });
 
 test('last device statistics surface authorization denial and resume polling after Retry', async (t) => {
