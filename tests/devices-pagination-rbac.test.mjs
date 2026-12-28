@@ -1235,9 +1235,7 @@ test('RRM validation and serialization aligns strictly with OWPROV ValidRRM cont
     'pages',
     'Devices',
     'components',
-    'DeviceWorkspace',
-    'tabs',
-    'ConfigurationTab',
+    'common',
     'rrmHelper.ts'
   );
   assert.ok(fs.existsSync(rrmHelperPath), 'rrmHelper.ts must exist');
@@ -1270,9 +1268,7 @@ test('RRM validation and serialization aligns strictly with OWPROV ValidRRM cont
     'pages',
     'Devices',
     'components',
-    'DeviceWorkspace',
-    'tabs',
-    'ConfigurationTab',
+    'common',
     'RrmEditorField.tsx'
   );
 

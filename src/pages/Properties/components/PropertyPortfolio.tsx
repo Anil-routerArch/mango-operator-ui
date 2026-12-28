@@ -195,7 +195,7 @@ const SelectionPanel: React.FC<{
   onOpen,
 }) => {
   const navigate = useNavigate();
-  const { data: details } = useScopeDetails(node.type, node.id);
+  const { data: details, error: detailsError, refetch: refetchDetails } = useScopeDetails(node.type, node.id);
   const [tab, setTab] = useState<'overview' | 'scopes' | 'devices' | 'details'>('overview');
   const { data: devices, isLoading: devicesLoading, isError: devicesError, refetch: refetchDevices } = useScopedDevices(
     node.type,
@@ -439,6 +439,10 @@ const SelectionPanel: React.FC<{
           )}
         </Box>
       )}
+      {isAuthorizationError(detailsError) && <Flex px={4} py={2} align="center" gap={2}>
+        <Text fontSize="12px">Could not access scope details.</Text>
+        <Button size="xs" variant="outline" onClick={() => void refetchDetails()}>Retry details</Button>
+      </Flex>}
       {tab === 'details' && <Box p={4}><Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Type</Text><Text fontSize="11px">{node.type === 'property' ? 'Property' : 'Venue'}</Text></Flex><Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>ID</Text><Text fontSize="10px" maxW="65%" textAlign="right" overflowWrap="anywhere">{node.id}</Text></Flex><Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Parent</Text><Text fontSize="10px">{details?.parent || details?.entity || '—'}</Text></Flex><Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Location</Text><Text fontSize="10px">{details?.location || '—'}</Text></Flex><Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Created</Text><Text fontSize="10px">{formatTimestamp(details?.created)}</Text></Flex><Flex justify="space-between" py={1}><Text fontSize="11px" color={themeColors.text.muted}>Last updated</Text><Text fontSize="10px">{formatTimestamp(details?.modified)}</Text></Flex><Box mt={3}><Text fontSize="10px" color={themeColors.text.muted}>Description</Text><Text fontSize="11px" mt={1}>{details?.description || 'Not provided'}</Text></Box></Box>}
       <Box px={4} pb={4}><Button w="100%" bg={themeColors.brand.primary} color="#fff" size="sm" onClick={onOpen}>Open {node.type === 'property' ? 'Property' : 'Venue'}</Button></Box>
     </Box>
