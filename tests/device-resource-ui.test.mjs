@@ -633,6 +633,7 @@ function formResponse(request, onCreate) {
 
 test('ROOT can create unassigned inventory with configuration in one authenticated OWPROV request', async (t) => {
   let closed = false;
+  const pendingCreate = deferredResponse();
   const createdDeviceKeys = [
     ['single-device-overview', serial],
     ['single-device-detail', serial.toUpperCase()],
@@ -648,10 +649,15 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
   }] };
   const { requests } = await mount(t, h(CreateDeviceDialog, { isRoot: true, onClose: () => { closed = true; } }),
     (request) => request.url === 'properties/tree' ? { data: rootTree }
-      : formResponse(request, ({ body }) => ({ data: { ...body, deviceConfiguration: 'config-id' } })));
+      : formResponse(request, () => pendingCreate.promise));
   await until(() => assert.ok(button('Create configuration for this device')));
-  await enterText('Serial Number', 'AA:BB:CC:DD:EE:FF');
+  await enterText('Serial Number', 'abc');
   await enterText('Name', 'Lobby AP');
+  const form = window.document.getElementById(button('Save device').getAttribute('form'));
+  assert.equal(button('Save device').disabled, true);
+  await act(async () => { form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+  assert.equal(requests.some(({ method }) => method === 'post'), false);
+  await enterText('Serial Number', 'AA:BB:CC:DD:EE:FF');
   await openParentPicker();
   await until(() => assert.ok(button('Site')));
   assert.equal(button('Top Entity')?.disabled, true);
@@ -669,7 +675,13 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
   await act(async () => { button('Globals').click(); });
   const save = button('Save device');
   assert.equal(save.disabled, false);
-  await act(async () => { window.document.getElementById(save.getAttribute('form')).requestSubmit(); });
+  await act(async () => {
+    form.requestSubmit();
+    form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  });
+  assert.equal(save.disabled, true);
+  await until(() => assert.equal(requests.filter(({ method }) => method === 'post').length, 1));
+  await act(async () => { pendingCreate.resolve({ data: { deviceConfiguration: 'config-id' } }); });
   await until(() => assert.equal(closed, true));
   const [request] = requests.filter(({ method }) => method === 'post');
   assert.equal(requests.filter(({ method }) => method === 'post').length, 1);

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import {
   Button, Dialog, Field, HStack, IconButton, Input, NativeSelect, Portal,
   SimpleGrid, Text, VStack,
@@ -11,17 +11,16 @@ import { Icon } from '@/components/icons/Icon';
 import { toaster } from '@/components/ui/toaster';
 import { ConfigurationSectionsCard } from '@/pages/Configuration/components/ConfigurationSectionsCard';
 import type { ConfigurationSectionsState } from '@/pages/Configuration/components/ConfigurationSectionsCard/types';
-import { compileStateToModularConfigurationElements } from '@/pages/Configuration/components/ConfigurationSectionsCard/utils';
 import { findTreeNode } from '@/pages/Properties/propertyUtils';
 import { themeColors } from '@/theme';
 import { RrmEditorField } from '../DeviceWorkspace/tabs/ConfigurationTab/RrmEditorField';
 import { DeviceParentPicker } from './DeviceParentPicker';
+import { buildInventoryPayload, serialPattern, validateDeviceCreation } from './deviceCreation';
 
 const inheritOptions = { inherit: 'Inherit', yes: 'Yes', no: 'No' };
 const deviceClasses = { any: 'any', entity: 'entity', venue: 'venue', subscriber: 'subscriber' };
 const initialRules = { rrm: 'inherit', firmwareUpgrade: 'inherit', rcOnly: 'inherit' };
 const initialConfigurationRules = { rrm: 'inherit', firmwareUpgrade: 'no', rcOnly: 'no' };
-const serialPattern = '([0-9A-Fa-f]{12}|([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2})';
 
 function RuleSelect({
   label, value, options, onChange,
@@ -47,6 +46,7 @@ function RuleSelect({
 export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClose: () => void }) {
   const formId = useId();
   const create = useCreateInventoryDevice();
+  const submitting = useRef(false);
   const catalog = useMergedDeviceTypeCatalog();
   const tree = usePropertyTree();
   const [serial, setSerial] = useState('');
@@ -65,15 +65,18 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
 
   const groups = catalog.mergedCatalog?.deviceClasses ?? [];
   const deviceGroup = group || (groups.includes('ap') ? 'ap' : groups[0]) || '';
-  const models = catalog.mergedCatalog?.deviceTypesByClass[deviceGroup] ?? [];
+  const modelsByGroup = catalog.mergedCatalog?.deviceTypesByClass ?? {};
+  const models = modelsByGroup[deviceGroup] ?? [];
   const deviceType = model || models[0] || '';
   const platform = deviceGroup === 'ap' || deviceGroup === 'switch' || deviceGroup === 'olg' ? deviceGroup : undefined;
   const scopes = tree.isError ? [] : tree.data ?? [];
   const parent = parentSelection && parentSelection.id !== ROOT_PROPERTY_ID
     ? findTreeNode(scopes, parentSelection.type, parentSelection.id) : undefined;
   const isUnassigned = isRoot && !parentSelection;
-  const canSave = serial.trim() && name.trim() && groups.includes(deviceGroup) && models.includes(deviceType)
-    && (parent || isUnassigned) && (!includeConfiguration || platform);
+  const validated = validateDeviceCreation({
+    serial, name, deviceGroup, deviceType, groups, modelsByGroup, parent, parentSelection, isRoot,
+    canConfigure: !includeConfiguration || Boolean(platform),
+  });
 
   const resetConfiguration = () => {
     setIncludeConfiguration(false);
@@ -83,27 +86,13 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canSave || create.isPending) return;
-    const serialNumber = serial.trim().replace(/[:-]/g, '').toLowerCase();
+    if (!validated || create.isPending || submitting.current) return;
+    submitting.current = true;
     try {
-      const device = await create.mutateAsync({
-        serialNumber, name: name.trim(), deviceGroup, deviceType, devClass,
-        entity: parent?.type === 'property' ? parent.id : undefined,
-        venue: parent?.type === 'venue' ? parent.id : undefined,
-        description: description.trim() || undefined,
-        notes: note.trim() ? [{ note: note.trim() }] : undefined,
-        deviceRules: rules,
-        doNotAllowOverrides: ignoreOverrides,
-        createObjects: includeConfiguration ? {
-          objects: [{ configuration: {
-            name: `device:${serialNumber}`,
-            deviceGroup,
-            deviceTypes: [deviceType],
-            deviceRules: configRules,
-            configuration: sections ? compileStateToModularConfigurationElements(sections) : [],
-          } }],
-        } : undefined,
-      });
+      const device = await create.mutateAsync(buildInventoryPayload(validated, {
+        devClass, description, note, rules, ignoreOverrides,
+        configuration: includeConfiguration ? { rules: configRules, sections } : undefined,
+      }));
       if (includeConfiguration && !device?.deviceConfiguration) {
         toaster.warning({ title: 'Device created', description: 'OWPROV did not return an attached configuration.' });
       } else {
@@ -112,6 +101,8 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
       onClose();
     } catch {
       // Render the rejected mutation's response in the dialog so the operator can correct it.
+    } finally {
+      submitting.current = false;
     }
   };
 
@@ -129,7 +120,7 @@ export function CreateDeviceDialog({ isRoot, onClose }: { isRoot: boolean; onClo
                 <HStack gap={2}>
                   <IconButton aria-label="Save device" title="Save device" type="submit" form={formId} size="sm"
                     bg={themeColors.brand.primary} color="white" _hover={{ bg: themeColors.brand.primaryHover }}
-                    loading={create.isPending} disabled={!canSave || create.isPending}>
+                    loading={create.isPending} disabled={!validated || create.isPending}>
                     <Icon name="save" size={16} />
                   </IconButton>
                   <Dialog.CloseTrigger asChild position="static">

@@ -33,7 +33,7 @@ import type { ModularConfigurationPayload } from './modularConfigurations';
 
 export { normalizeSerial } from './serial';
 
-interface CreateInventoryDevicePayload {
+export interface CreateInventoryDevicePayload {
   serialNumber: string;
   name: string;
   deviceGroup: string;
