@@ -295,9 +295,9 @@ test('a wrong MFA code allows retry on the same challenge and Back to sign in cl
 
   await startLogin(host, { revealPassword: true });
   await submitMfaCode(host, '000000');
-  await until(() => assert.match(alertText(host), /Access denied/));
+  await until(() => assert.match(alertText(host), /MFA failure\./));
   await submitMfaCode(host, '000001');
-  await until(() => assert.match(alertText(host), /Access denied/));
+  await until(() => assert.match(alertText(host), /MFA failure\./));
   assert.deepEqual(requests.filter(({ url }) => url === 'oauth2?completeMFAChallenge=true').map(({ body }) => body), [
     { uuid: 'challenge', answer: '000000' },
     { uuid: 'challenge', answer: '000001' },

@@ -100,13 +100,13 @@ test('forced password change stays open on policy rejection and can proceed to M
   assert.equal(localStorage.getItem('access_token'), null);
 });
 
-test('ordinary login keeps its existing error formatting for method-only details', async () => {
+test('ordinary login shows the OWSEC description for method-only details', async () => {
   respond = () => ({
     status: 403,
     data: { ErrorCode: 2, ErrorDetails: 'POST', ErrorDescription: '2: Invalid credentials.' },
   });
   assert.equal(await state().login(credentials), false);
-  assert.equal(state().error, 'Access denied');
+  assert.equal(state().error, 'Invalid credentials.');
   assert.equal(state().loginRequirement, null);
 });
 
@@ -152,7 +152,7 @@ test('MFA failure code 12 retains the challenge for retry and can be cancelled',
   assert.equal(await state().submitMfa('000000'), false);
   assert.equal(state().mfaChallenge?.uuid, 'challenge');
   assert.equal(state().isAuthenticated, false);
-  assert.equal(state().error, 'Access denied');
+  assert.equal(state().error, 'MFA failure.');
 
   respond = (url) => url === 'oauth2?completeMFAChallenge=true'
     ? { data: { access_token: 'test-token' } }
