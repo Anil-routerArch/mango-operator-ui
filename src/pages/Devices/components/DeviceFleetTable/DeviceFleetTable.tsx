@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box,
@@ -89,6 +89,16 @@ export const DeviceFleetTable: React.FC = () => {
     });
   };
 
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery.trim());
+  const search = searchQuery.trim();
+  const activeSearch = search ? debouncedSearch : '';
+  const searchPending = search !== activeSearch;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   const {
     data: paginatedData,
     isLoading,
@@ -100,6 +110,8 @@ export const DeviceFleetTable: React.FC = () => {
     pageIndex,
     pageSize,
     unassignedOnly,
+    search: activeSearch,
+    enabled: !searchPending,
   });
 
   const rebootMutation = useRebootDevice();
@@ -109,36 +121,22 @@ export const DeviceFleetTable: React.FC = () => {
   const blinkMutation = useBlinkDeviceLeds();
   const rttyMutation = useLaunchRttySession();
 
-  const devices = paginatedData?.devices ?? [];
+  const currentPage = searchPending || isError ? undefined : paginatedData;
+  const devices = currentPage?.devices ?? [];
 
   const currentSerials = useMemo(() => {
     return devices.map((d) => d.serialNumber);
   }, [devices]);
 
   useDeviceEventsStream(currentSerials);
-  const totalCount = paginatedData?.totalCount ?? 0;
-  const totalPages = paginatedData?.totalPages ?? 1;
+  const totalCount = currentPage?.totalCount ?? 0;
+  const totalPages = currentPage?.totalPages ?? 1;
 
-  // Filter devices on the current page by search term and status
-  const filteredDevices = useMemo(() => {
-    return devices.filter((d) => {
-      if (statusFilter === 'online' && !d.connected) return false;
-      if (statusFilter === 'offline' && d.connected) return false;
-
-      if (!searchQuery) return true;
-      const term = searchQuery.toLowerCase();
-      return (
-        d.serialNumber.toLowerCase().includes(term) ||
-        (d.name && d.name.toLowerCase().includes(term)) ||
-        (d.entityName && d.entityName.toLowerCase().includes(term)) ||
-        (d.venueName && d.venueName.toLowerCase().includes(term)) ||
-        (d.subscriberEmail && d.subscriberEmail.toLowerCase().includes(term)) ||
-        (d.model && d.model.toLowerCase().includes(term)) ||
-        (d.ipAddress && d.ipAddress.includes(term)) ||
-        (d.macAddress && d.macAddress.toLowerCase().includes(term))
-      );
-    });
-  }, [devices, statusFilter, searchQuery]);
+  const filteredDevices = useMemo(() => devices.filter((device) => {
+    if (statusFilter === 'online') return device.connected;
+    if (statusFilter === 'offline') return !device.connected;
+    return true;
+  }), [devices, statusFilter]);
 
   const visiblePageSerials = filteredDevices.map((device) => device.serialNumber);
   const { data: firmwareAges, error: firmwareAgeError } = useFleetFirmwareAge(visiblePageSerials, !isError);
@@ -404,7 +402,7 @@ export const DeviceFleetTable: React.FC = () => {
           <Box position="relative" flex="1" minW="260px">
             <Input
               size="sm"
-              placeholder="Search MACs or radius clients"
+              placeholder="Search inventory"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               borderColor={themeColors.input.border}
@@ -497,7 +495,7 @@ export const DeviceFleetTable: React.FC = () => {
         overflow="hidden"
         boxShadow="0 1px 3px rgba(0,0,0,0.04)"
       >
-        {isLoading ? (
+        {isLoading || searchPending ? (
           <Flex justify="center" align="center" minH="340px" direction="column" gap={3}>
             <Spinner size="lg" color={themeColors.brand.accent} />
             <Text fontSize="13px" color={themeColors.text.muted}>
@@ -890,7 +888,7 @@ export const DeviceFleetTable: React.FC = () => {
           totalPages={totalPages}
           onPageChange={(newIdx) => setPageIndex(newIdx)}
           onPageSizeChange={(newSize) => setPageSize(newSize)}
-          isDisabled={isLoading || isFetching || isError}
+          isDisabled={searchPending || isLoading || isFetching || isError}
         />
       </Box>
 

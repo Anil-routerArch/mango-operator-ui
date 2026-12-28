@@ -89,6 +89,7 @@ export const getPaginatedFleetDevices = async (
       pageIndex,
       pageSize,
       unassignedOnly,
+      search: options?.search || undefined,
     },
   });
 
@@ -99,17 +100,24 @@ export const getPaginatedFleetDevices = async (
  * Hook for paginated fleet devices with RBAC-scoping.
  */
 export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
+  const search = options?.search ?? '';
+  const unassignedOnly = Boolean(options?.unassignedOnly);
   return useQuery({
     queryKey: [
       'paginated-fleet-devices',
       options?.pageIndex ?? 0,
       options?.pageSize ?? 10,
-      Boolean(options?.unassignedOnly),
+      unassignedOnly,
+      search,
     ],
     queryFn: () => getPaginatedFleetDevices(options),
+    enabled: options?.enabled !== false,
     refetchInterval: 15000,
     staleTime: 10000,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[3] === unassignedOnly && previousQuery.queryKey[4] === search
+        ? previousData
+        : undefined,
   });
 };
 

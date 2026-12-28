@@ -103,3 +103,36 @@ test('partial fleet counts use loaded devices and display an explicit warning', 
   assert.match(textOf(cards[2]), /Offline \/ Critical 1 /);
   assert.match(textOf(tree), /Partial fleet data: loaded  2  of  55,000/);
 });
+
+test('fleet search is sent to MDU and has its own pagination cache', async () => {
+  const fetchSource = source.slice(
+    source.indexOf('export const getPaginatedFleetDevices ='),
+    source.indexOf('export interface DeviceRealtimeEvent'),
+  );
+  const compiled = ts.transpileModule(fetchSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 },
+  }).outputText;
+  const exports = {};
+  const calls = [];
+  const axiosMdu = {
+    get: async (url, { params }) => {
+      calls.push({ url, params });
+      return { data: { devices: [{ serialNumber: '53494d000070' }], totalCount: 1 } };
+    },
+  };
+  new Function('exports', 'axiosMdu', 'useQuery', compiled)(exports, axiosMdu, (options) => options);
+
+  const pending = exports.usePaginatedFleetDevices({ pageIndex: 0, enabled: false });
+  assert.equal(pending.enabled, false);
+
+  const options = exports.usePaginatedFleetDevices({ search: '00:70', pageIndex: 0, pageSize: 25 });
+  const result = await options.queryFn();
+  assert.deepEqual(calls, [{
+    url: 'devices',
+    params: { search: '00:70', pageIndex: 0, pageSize: 25, unassignedOnly: false },
+  }]);
+  assert.equal(result.devices[0].serialNumber, '53494d000070');
+  assert.equal(options.placeholderData(result, pending), undefined);
+  const nextPage = exports.usePaginatedFleetDevices({ search: '00:70', pageIndex: 1, pageSize: 25 });
+  assert.equal(nextPage.placeholderData(result, options), result);
+});

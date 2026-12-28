@@ -122,7 +122,7 @@ test('DeviceFleetTable renders error and retry state on MDU failure instead of m
 
   // Verify pagination is disabled during error
   assert.ok(
-    content.includes('isDisabled={isLoading || isFetching || isError}'),
+    content.includes('isDisabled={searchPending || isLoading || isFetching || isError}'),
     'DevicePaginationControls must be disabled when isError is true'
   );
 });

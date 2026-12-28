@@ -362,6 +362,8 @@ export interface PaginatedFleetResponse {
 }
 
 export interface FleetFetchOptions {
+  search?: string;
+  enabled?: boolean;
   pageIndex?: number;
   pageSize?: number;
   unassignedOnly?: boolean;
