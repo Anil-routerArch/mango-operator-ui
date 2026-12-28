@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosFms } from '../client';
 import { isAuthorizationError } from '../errors';
+import { protectedEnabled } from '../protectedQueryPolicy';
 import { getFmsCapabilities } from './capabilities';
 import { hasFmsResponseStatus, isFmsEndpointMissing } from './errors';
 import { normalizeFmsPlatform, normalizeOffsetPage } from './normalization';
@@ -313,7 +314,7 @@ export const useMergedDeviceTypeCatalog = (enabled = true) => {
     queryFn: ({ signal }) => getUnifiedDeviceTypeCatalog(signal),
     staleTime: FIRMWARE_CATALOG_STALE_TIME_MS,
     refetchInterval: FIRMWARE_CATALOG_STALE_TIME_MS,
-    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(enabled),
   });
 
   return {

@@ -4,12 +4,13 @@ import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 
 export function ResourceErrorState({
-  error, onReturn, returnLabel, onRetry,
+  error, onReturn, returnLabel, onRetry, retryDenied = false,
 }: {
   error?: unknown;
   onReturn: () => void;
   returnLabel: string;
   onRetry?: () => void;
+  retryDenied?: boolean;
 }) {
   const failure = scopeAccessFailure(error);
   const title = failure === 'denied' ? 'Access denied'
@@ -25,7 +26,7 @@ export function ResourceErrorState({
       </VStack>
       <Flex gap={2} wrap="wrap" justify="center">
         <Button onClick={onReturn}>{returnLabel}</Button>
-        {onRetry && !failure && <Button variant="outline" onClick={onRetry}>Retry</Button>}
+        {onRetry && (!failure || (retryDenied && failure === 'denied')) && <Button variant="outline" onClick={onRetry}>Retry</Button>}
       </Flex>
     </VStack>
   );

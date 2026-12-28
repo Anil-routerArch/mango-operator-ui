@@ -7,3 +7,4 @@ export { useOwprovRawTree, usePropertyPortfolio, usePropertyMap } from '@/api/pr
 export { axiosProv, axiosMdu, axiosFms, setApiToken } from '@/api/client';
 export { queryClient, clearAuthenticatedQueryCache } from '@/api/queryClient';
 export { system } from '@/theme';
+export { useDeviceLastStats } from '@/api/devices';

@@ -38,7 +38,7 @@ const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
 const { DeviceWorkspace, CreateDeviceDialog, DeviceFleetTable, PropertiesPage, ScopeDevicesTab, axiosProv, axiosMdu, axiosFms, queryClient,
-  clearAuthenticatedQueryCache, system, setApiToken, useOwprovRawTree, usePropertyPortfolio, usePropertyMap } =
+  clearAuthenticatedQueryCache, system, setApiToken, useDeviceLastStats, useOwprovRawTree, usePropertyPortfolio, usePropertyMap } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -988,6 +988,67 @@ for (const [name, url, useResource, interval] of [
     }
   });
 }
+
+test('portfolio panel remount keeps its scope denial until explicit Retry', async (t) => {
+  let allowed = false;
+  let detailsRequests = 0;
+  const summary = { totalDevices: 0, onlineDevices: 0, offlineDevices: 0, unknownDevices: 0 };
+  await mount(t, h(Routes, null, h(Route, { path: '/properties', element: h(PropertiesPage) })), ({ url }) => {
+    if (url === 'properties/tree') return { data: scopeTree };
+    if (url === 'properties/portfolio' || url === 'properties/map') {
+      return { data: { nodes: url === 'properties/map' ? [] : scopeTree.nodes, summary, dataQuality: { state: 'complete' } } };
+    }
+    assert.equal(url, 'entity/site?withExtendedInfo=true');
+    detailsRequests++;
+    return allowed ? { data: { id: 'site', name: 'Site' } } : { status: 403, data: { message: 'Access denied' } };
+  }, '/properties');
+
+  await until(() => assert.ok(button('Retry details')));
+  await act(async () => { button('Map view').click(); });
+  await until(() => assert.ok(button('Retry details')));
+  await act(async () => { button('Hierarchy view').click(); });
+  await until(() => assert.ok(button('Retry details')));
+  assert.equal(detailsRequests, 1);
+  allowed = true;
+  await act(async () => { button('Retry details').click(); });
+  await until(() => assert.equal(button('Retry details'), undefined));
+  assert.equal(detailsRequests, 2);
+});
+
+test('last device statistics surface authorization denial and resume polling after Retry', async (t) => {
+  const intervals = new Map();
+  const setInterval = globalThis.setInterval;
+  const clearInterval = globalThis.clearInterval;
+  let timerId = -1;
+  t.mock.method(globalThis, 'setInterval', (callback, interval, ...args) => {
+    if (interval !== 30_000) return setInterval(callback, interval, ...args);
+    intervals.set(timerId, callback);
+    return timerId--;
+  });
+  t.mock.method(globalThis, 'clearInterval', (timer) => {
+    if (!intervals.delete(timer)) clearInterval(timer);
+  });
+  let allowed = false;
+  let requests = 0;
+  function Stats() {
+    const stats = useDeviceLastStats(serial);
+    return stats.isError ? h('button', { onClick: () => stats.refetch() }, 'Retry statistics')
+      : h('p', null, stats.isSuccess ? 'Statistics loaded' : 'Loading statistics');
+  }
+  await mount(t, h(Stats), ({ url }) => {
+    assert.equal(url, `devices/${serial}/statistics?lastOnly=true`);
+    requests++;
+    return allowed ? { data: {} } : { status: 403 };
+  });
+  await until(() => assert.ok(button('Retry statistics')));
+  assert.equal(requests, 1);
+  assert.equal(intervals.size, 0);
+  allowed = true;
+  await act(async () => { button('Retry statistics').click(); });
+  await until(() => assert.equal(intervals.size, 1));
+  await act(async () => { intervals.values().next().value(); });
+  assert.equal(requests, 3);
+});
 
 test('session teardown still clears protected queries and mutations', (t) => {
   t.after(() => queryClient.clear());

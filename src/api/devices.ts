@@ -2,6 +2,7 @@ import { useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl } from './client';
 import { isAuthorizationError, retryScopeRequest } from './errors';
+import { protectedEnabled, protectedRetry } from './protectedQueryPolicy';
 import { isForbidden, revalidateQueriesAfterDenial } from './queryClient';
 import { dispatchDeviceFirmwareUpgrade } from './fms/devices';
 import { normalizeSerial } from './serial';
@@ -163,8 +164,10 @@ export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
       Boolean(options?.unassignedOnly),
     ],
     queryFn: () => getPaginatedFleetDevices(options),
-    refetchInterval: (query) => isAuthorizationError(query.state.error) ? false : 15000,
+    enabled: protectedEnabled(),
+    refetchInterval: 15_000,
     staleTime: 10000,
+    retry: protectedRetry(),
   });
 };
 
@@ -637,8 +640,10 @@ export const useFleetDashboard = (options?: FleetFetchOptions) => {
   return useQuery({
     queryKey: ['fleet-dashboard-devices', options],
     queryFn: () => getFleetDevices(options),
+    enabled: protectedEnabled(),
     refetchInterval: 15000,
     staleTime: 10000,
+    retry: protectedRetry(),
   });
 };
 
@@ -868,8 +873,9 @@ export const useDeviceStatisticsFrames = (
   return useQuery({
     queryKey: ['device-stats-frames', serialNumber, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceStatisticsFrames(serialNumber, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber),
+    enabled: protectedEnabled(Boolean(serialNumber)),
     staleTime: 15000,
+    retry: protectedRetry(),
   });
 };
 
@@ -1269,12 +1275,14 @@ export const useDeviceLastStats = (serialNumber?: string | null) => {
           `devices/${clean}/statistics?lastOnly=true`,
         );
         return res.data;
-      } catch {
+      } catch (error) {
+        if (isAuthorizationError(error)) throw error;
         return null;
       }
     },
-    enabled: !!serialNumber,
+    enabled: protectedEnabled(Boolean(serialNumber)),
     refetchInterval: 30000,
+    retry: protectedRetry(),
   });
 };
 
@@ -1449,9 +1457,9 @@ export const useDeviceOverview = (serialNumber?: string | null) => {
 
       return unified;
     },
-    enabled: !!serialNumber,
+    enabled: protectedEnabled(Boolean(serialNumber)),
     retry: retryScopeRequest,
-    refetchInterval: (query) => isAuthorizationError(query.state.error) ? false : 15000,
+    refetchInterval: 15_000,
   });
 };
 export const useDeviceComputedConfiguration = useComputedConfig;

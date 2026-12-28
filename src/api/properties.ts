@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { axiosMdu, axiosProv } from './client';
-import { isAuthorizationError, retryScopeRequest } from './errors';
+import { retryScopeRequest } from './errors';
+import { protectedEnabled, protectedRetry } from './protectedQueryPolicy';
 import { getModularConfigurationsBatch, type ModularConfigurationApiResponse } from './modularConfigurations';
 
 export type PropertyScopeType = 'property' | 'venue';
@@ -352,7 +353,7 @@ export const useOwprovRawTree = (enabled = true) =>
     },
     staleTime: 60_000,
     retry: retryScopeRequest,
-    enabled,
+    enabled: protectedEnabled(enabled),
   });
 
 export const usePropertyTree = (dashboard?: { principalKey: string; revision: number; enabled: boolean }, enabled = true) =>
@@ -373,7 +374,7 @@ export const usePropertyTree = (dashboard?: { principalKey: string; revision: nu
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     retry: retryScopeRequest,
-    enabled: dashboard ? dashboard.enabled : (query) => enabled && !isAuthorizationError(query.state.error),
+    enabled: dashboard ? dashboard.enabled : protectedEnabled(enabled),
   });
 
 export const usePropertyPortfolio = (enabled = true) =>
@@ -387,7 +388,7 @@ export const usePropertyPortfolio = (enabled = true) =>
     refetchInterval: (query) => propertyPollingInterval(query, 30_000),
     refetchIntervalInBackground: false,
     retry: retryScopeRequest,
-    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(enabled),
   });
 
 export const usePropertyMap = (enabled = true) =>
@@ -401,7 +402,7 @@ export const usePropertyMap = (enabled = true) =>
     refetchInterval: (query) => propertyPollingInterval(query, 60_000),
     refetchIntervalInBackground: false,
     retry: retryScopeRequest,
-    enabled: (query) => enabled && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(enabled),
   });
 
 export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
@@ -412,7 +413,8 @@ export const useScopeOverview = (type?: PropertyScopeType, id?: string) =>
       const { data } = await axiosMdu.get<ScopeOverview>(`${collection}/${encodeURIComponent(id!)}/overview`);
       return data;
     },
-    enabled: (query) => Boolean(type && id) && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(Boolean(type && id)),
+    retry: protectedRetry(),
     staleTime: 30_000,
     refetchInterval: (query) => propertyPollingInterval(query, 15_000),
     refetchIntervalInBackground: false,
@@ -434,7 +436,8 @@ export const useScopedDevices = (
       );
       return requireCompleteScopedDevicesResponse(data);
     },
-    enabled: (query) => Boolean(type && id) && options.enabled !== false && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(Boolean(type && id) && options.enabled !== false),
+    retry: protectedRetry(),
     staleTime: 30_000,
     refetchInterval: options.refetchInterval ?? false,
     refetchIntervalInBackground: false,
@@ -452,7 +455,7 @@ export const useScopeDetails = (type?: PropertyScopeType, id?: string) =>
       );
       return data;
     },
-    enabled: Boolean(type && id),
+    enabled: protectedEnabled(Boolean(type && id)),
     staleTime: 30_000,
     retry: retryScopeRequest,
   });
@@ -467,7 +470,8 @@ export const useScopeContacts = (ids: string[]) =>
       });
       return data.contacts || [];
     },
-    enabled: (query) => ids.length > 0 && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(ids.length > 0),
+    retry: protectedRetry(),
     staleTime: 60_000,
   });
 
@@ -481,7 +485,8 @@ export const useScopeLocations = (ids: string[]) =>
       });
       return data.locations || [];
     },
-    enabled: (query) => ids.length > 0 && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(ids.length > 0),
+    retry: protectedRetry(),
     staleTime: 60_000,
   });
 
@@ -494,7 +499,8 @@ export const useAvailableVenueLocations = (venueId?: string) =>
       });
       return data.locations || [];
     },
-    enabled: (query) => Boolean(venueId) && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(Boolean(venueId)),
+    retry: protectedRetry(),
     staleTime: 60_000,
   });
 
@@ -637,7 +643,8 @@ export const useScopedConfigurations = (scopeIds: string[]) =>
       );
       return { configurations, retrievedCount: authorizedConfigurations.length, complete };
     },
-    enabled: (query) => scopeIds.length > 0 && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(scopeIds.length > 0),
+    retry: protectedRetry(),
     staleTime: 30_000,
   });
 

@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { useUpdateDeviceTag } from '@/api/devices';
-import { isAuthorizationError } from '@/api/errors';
+import { protectedEnabled, protectedRetry } from '@/api/protectedQueryPolicy';
 import {
   getModularConfigurationById,
   createModularConfiguration,
@@ -97,7 +97,8 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
   } = useQuery({
     queryKey: ['modular-configuration-device', activeConfigId],
     queryFn: () => getModularConfigurationById(activeConfigId),
-    enabled: (query) => Boolean(activeConfigId) && !isAuthorizationError(query.state.error),
+    enabled: protectedEnabled(Boolean(activeConfigId)),
+    retry: protectedRetry(),
   });
 
   useEffect(() => {

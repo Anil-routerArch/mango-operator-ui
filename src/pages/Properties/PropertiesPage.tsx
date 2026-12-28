@@ -70,7 +70,7 @@ export const PropertiesPage: React.FC = () => {
   }
   if (detailsError || treeError) {
     return withCreateModal(<ResourceErrorState error={detailsError || treeError} onReturn={() => navigate('/properties')}
-      returnLabel="All Properties" onRetry={() => detailsError ? details.refetch() : refetch()} />);
+      returnLabel="All Properties" retryDenied onRetry={() => detailsError ? details.refetch() : refetch()} />);
   }
   if (isLoading || details.isLoading) return withCreateModal(<Flex minH="430px" align="center" justify="center"><Spinner /></Flex>);
   if (!selected) return withCreateModal(<ResourceErrorState onReturn={() => navigate('/properties')} returnLabel="All Properties" />);

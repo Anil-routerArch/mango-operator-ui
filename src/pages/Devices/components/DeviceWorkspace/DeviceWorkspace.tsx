@@ -58,7 +58,7 @@ export const DeviceWorkspace: React.FC<DeviceWorkspaceProps> = ({ serialNumber }
   ];
 
   if (scopeAccessFailure(error)) {
-    return <ResourceErrorState error={error} onReturn={handleBackToFleet} returnLabel="Back to Device Fleet" />;
+    return <ResourceErrorState error={error} onReturn={handleBackToFleet} returnLabel="Back to Device Fleet" retryDenied onRetry={() => void refetch()} />;
   }
 
   if (isLoading && !device) {
