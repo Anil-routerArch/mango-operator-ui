@@ -362,8 +362,7 @@ export interface PaginatedFleetResponse {
 }
 
 export interface FleetFetchOptions {
-  search?: string;
-  enabled?: boolean;
+  availability?: 'online' | 'offline';
   pageIndex?: number;
   pageSize?: number;
   unassignedOnly?: boolean;

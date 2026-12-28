@@ -89,7 +89,7 @@ export const getPaginatedFleetDevices = async (
       pageIndex,
       pageSize,
       unassignedOnly,
-      search: options?.search || undefined,
+      availability: options?.availability,
     },
   });
 
@@ -100,22 +100,21 @@ export const getPaginatedFleetDevices = async (
  * Hook for paginated fleet devices with RBAC-scoping.
  */
 export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
-  const search = options?.search ?? '';
   const unassignedOnly = Boolean(options?.unassignedOnly);
+  const availability = options?.availability;
   return useQuery({
     queryKey: [
       'paginated-fleet-devices',
       options?.pageIndex ?? 0,
       options?.pageSize ?? 10,
       unassignedOnly,
-      search,
+      availability,
     ],
     queryFn: () => getPaginatedFleetDevices(options),
-    enabled: options?.enabled !== false,
     refetchInterval: 15000,
     staleTime: 10000,
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[3] === unassignedOnly && previousQuery.queryKey[4] === search
+      previousQuery?.queryKey[3] === unassignedOnly && previousQuery?.queryKey[4] === availability
         ? previousData
         : undefined,
   });
@@ -341,7 +340,7 @@ export const useDeviceEventsStream = (serials: string[]) => {
       pendingPatches.clear();
 
       queryClient.setQueriesData<PaginatedFleetResponse>(
-        { queryKey: ['paginated-fleet-devices'] },
+        { predicate: (query) => query.queryKey[0] === 'paginated-fleet-devices' && !query.queryKey[4] },
         (old) => {
           if (!old?.devices) return old;
           let changed = false;

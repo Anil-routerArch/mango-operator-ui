@@ -104,35 +104,32 @@ test('partial fleet counts use loaded devices and display an explicit warning', 
   assert.match(textOf(tree), /Partial fleet data: loaded  2  of  55,000/);
 });
 
-test('fleet search is sent to MDU and has its own pagination cache', async () => {
-  const fetchSource = source.slice(
+test('fleet availability is sent to MDU and switching filters drops previous-page placeholders', async () => {
+  const hookSource = source.slice(
     source.indexOf('export const getPaginatedFleetDevices ='),
     source.indexOf('export interface DeviceRealtimeEvent'),
   );
-  const compiled = ts.transpileModule(fetchSource, {
+  const compiled = ts.transpileModule(hookSource, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 },
   }).outputText;
   const exports = {};
   const calls = [];
+  const response = { devices: [{ serialNumber: '0020', connected: true }], totalCount: 1 };
   const axiosMdu = {
     get: async (url, { params }) => {
       calls.push({ url, params });
-      return { data: { devices: [{ serialNumber: '53494d000070' }], totalCount: 1 } };
+      return { data: response };
     },
   };
   new Function('exports', 'axiosMdu', 'useQuery', compiled)(exports, axiosMdu, (options) => options);
-
-  const pending = exports.usePaginatedFleetDevices({ pageIndex: 0, enabled: false });
-  assert.equal(pending.enabled, false);
-
-  const options = exports.usePaginatedFleetDevices({ search: '00:70', pageIndex: 0, pageSize: 25 });
-  const result = await options.queryFn();
+  const all = exports.usePaginatedFleetDevices({ pageIndex: 1, unassignedOnly: true });
+  const online = exports.usePaginatedFleetDevices({ availability: 'online', unassignedOnly: true });
+  assert.equal(await online.queryFn(), response);
   assert.deepEqual(calls, [{
     url: 'devices',
-    params: { search: '00:70', pageIndex: 0, pageSize: 25, unassignedOnly: false },
+    params: { pageIndex: 0, pageSize: 10, unassignedOnly: true, availability: 'online' },
   }]);
-  assert.equal(result.devices[0].serialNumber, '53494d000070');
-  assert.equal(options.placeholderData(result, pending), undefined);
-  const nextPage = exports.usePaginatedFleetDevices({ search: '00:70', pageIndex: 1, pageSize: 25 });
-  assert.equal(nextPage.placeholderData(result, options), result);
+  assert.equal(online.placeholderData(response, all), undefined);
+  const onlineNext = exports.usePaginatedFleetDevices({ pageIndex: 1, availability: 'online', unassignedOnly: true });
+  assert.equal(onlineNext.placeholderData(response, online), response);
 });
