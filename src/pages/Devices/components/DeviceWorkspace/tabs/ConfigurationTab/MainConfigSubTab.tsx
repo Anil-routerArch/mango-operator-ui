@@ -20,8 +20,8 @@ import {
 import { useGetEntities, useGetVenues } from '@/api/users';
 import { toaster } from '@/components/ui/toaster';
 import type { UnifiedFleetDevice } from '@/types/device';
-import { RrmEditorField } from './RrmEditorField';
-import { normalizeRrmForSubmission } from './rrmHelper';
+import { RrmEditorField } from '../../../common/RrmEditorField';
+import { normalizeRrmForSubmission } from '../../../common/rrmHelper';
 
 export interface MainConfigSubTabProps {
   device: UnifiedFleetDevice;

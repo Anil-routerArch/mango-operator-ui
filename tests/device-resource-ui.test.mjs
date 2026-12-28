@@ -671,6 +671,20 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
   await act(async () => { button('None').click(); });
   assert.equal(parentPicker().textContent.trim(), 'None');
   await act(async () => { button('Create configuration for this device').click(); });
+  const [inventoryRrm, configurationRrm] = [...window.document.querySelectorAll('select')]
+    .filter((select) => select.querySelector('option[value="enabled"]'));
+  assert.equal(inventoryRrm.value, 'inherit');
+  assert.equal(configurationRrm.value, 'inherit');
+  await act(async () => {
+    inventoryRrm.value = 'no';
+    inventoryRrm.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(configurationRrm.value, 'inherit');
+  await act(async () => {
+    configurationRrm.value = 'enabled';
+    configurationRrm.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(inventoryRrm.value, 'no');
   await act(async () => { button('Add Subsection').click(); });
   await act(async () => { button('Globals').click(); });
   const save = button('Save device');
@@ -679,7 +693,7 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
     form.requestSubmit();
     form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   });
-  assert.equal(save.disabled, true);
+  await until(() => assert.equal(button('Save device').disabled, true));
   await until(() => assert.equal(requests.filter(({ method }) => method === 'post').length, 1));
   await act(async () => { pendingCreate.resolve({ data: { deviceConfiguration: 'config-id' } }); });
   await until(() => assert.equal(closed, true));
@@ -692,6 +706,8 @@ test('ROOT can create unassigned inventory with configuration in one authenticat
   assert.equal(request.body.venue, undefined);
   assert.equal(request.body.deviceType, deviceType);
   const [{ configuration }] = request.body.createObjects.objects;
+  assert.equal(request.body.deviceRules.rrm, 'no');
+  assert.equal(JSON.parse(configuration.deviceRules.rrm).schedule, '*/10 * * * *');
   assert.equal(configuration.name, `device:${serial}`);
   assert.deepEqual(configuration.deviceTypes, [deviceType]);
   assert.ok(configuration.configuration.some(({ name }) => name === 'Globals'));

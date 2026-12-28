@@ -429,8 +429,8 @@ const renderConfigComponent = (relativePath, name, props, queryResult, overrides
         brand: {},
       },
     },
-    './RrmEditorField': { RrmEditorField: () => null },
-    './rrmHelper': { normalizeRrmForSubmission: (value) => value },
+    '../../../common/RrmEditorField': { RrmEditorField: () => null },
+    '../../../common/rrmHelper': { normalizeRrmForSubmission: (value) => value },
     ...overrides,
   };
   Object.assign(modules, {

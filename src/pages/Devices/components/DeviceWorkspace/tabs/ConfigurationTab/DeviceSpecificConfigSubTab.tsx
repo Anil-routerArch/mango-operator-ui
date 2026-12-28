@@ -24,8 +24,8 @@ import type { ConfigurationSectionsState } from '@/pages/Configuration/component
 import { compileStateToModularConfigurationElements } from '@/pages/Configuration/components/ConfigurationSectionsCard/utils';
 import type { PlatformType } from '@/pages/Configuration/types/configuration';
 import type { UnifiedFleetDevice } from '@/types/device';
-import { RrmEditorField } from './RrmEditorField';
-import { normalizeRrmForSubmission } from './rrmHelper';
+import { RrmEditorField } from '../../../common/RrmEditorField';
+import { normalizeRrmForSubmission } from '../../../common/rrmHelper';
 
 export interface DeviceSpecificConfigSubTabProps {
   device: UnifiedFleetDevice;

@@ -13,7 +13,7 @@ import { ConfigurationSectionsCard } from '@/pages/Configuration/components/Conf
 import type { ConfigurationSectionsState } from '@/pages/Configuration/components/ConfigurationSectionsCard/types';
 import { findTreeNode } from '@/pages/Properties/propertyUtils';
 import { themeColors } from '@/theme';
-import { RrmEditorField } from '../DeviceWorkspace/tabs/ConfigurationTab/RrmEditorField';
+import { RrmEditorField } from '../common/RrmEditorField';
 import { DeviceParentPicker } from './DeviceParentPicker';
 import { buildInventoryPayload, serialPattern, validateDeviceCreation } from './deviceCreation';
 
