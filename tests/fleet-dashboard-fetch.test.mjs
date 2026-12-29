@@ -132,4 +132,13 @@ test('fleet availability is sent to MDU and switching filters drops previous-pag
   assert.equal(online.placeholderData(response, all), undefined);
   const onlineNext = exports.usePaginatedFleetDevices({ pageIndex: 1, availability: 'online', unassignedOnly: true });
   assert.equal(onlineNext.placeholderData(response, online), response);
+  const unknown = exports.usePaginatedFleetDevices({ availability: 'unknown', unassignedOnly: true });
+  assert.equal(unknown.placeholderData(response, online), undefined);
+  await unknown.queryFn();
+  assert.equal(calls.at(-1).params.availability, 'unknown');
+});
+
+test('unknown fleet connectivity is excluded from the offline count', () => {
+  const tree = renderDashboard({ totalCount: 3, devices: [{ connected: true }, { connected: false }, {}] });
+  assert.match(textOf(cardsOf(tree)[2]), /Offline \/ Critical 1 .*33% offline/);
 });

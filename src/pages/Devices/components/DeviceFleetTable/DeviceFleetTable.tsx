@@ -321,7 +321,7 @@ export const DeviceFleetTable: React.FC = () => {
 
     const rows = devices.map((d) => [
       d.serialNumber,
-      d.connected ? 'Online' : 'Offline',
+      d.connected === undefined ? 'Unknown' : d.connected ? 'Online' : 'Offline',
       d.memoryUsedPct !== undefined ? `${d.memoryUsedPct}%` : '',
       d.sanity !== undefined ? `${d.sanity}%` : '',
       d.load !== undefined ? `${d.load}%` : '',
@@ -383,7 +383,7 @@ export const DeviceFleetTable: React.FC = () => {
 
           {/* Status Filter Segmented Controls */}
           <HStack gap={1} bg="#f1f5f9" p={1} borderRadius="6px">
-            {(['all', 'online', 'offline'] as const).map((st) => (
+            {(['all', 'online', 'offline', 'unknown'] as const).map((st) => (
               <Button
                 key={st}
                 size="xs"
@@ -568,7 +568,7 @@ export const DeviceFleetTable: React.FC = () => {
                     {/* 1. Dedicated Online / Offline Hardware Badge */}
                     <Box w="45px" minW="45px" flexShrink={0} display="flex" justifyContent="center">
                       <DeviceConnectionBadge
-                        connected={Boolean(dev.connected)}
+                        connected={dev.connected}
                         deviceType={dev.deviceType || dev.model}
                         deviceGroup={dev.deviceGroup}
                         restricted={Boolean(dev.restricted)}

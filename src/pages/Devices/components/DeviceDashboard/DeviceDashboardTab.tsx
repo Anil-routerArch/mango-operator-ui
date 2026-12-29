@@ -22,7 +22,7 @@ export const DeviceDashboardTab: React.FC = () => {
   const loadedCount = devices.length;
   const isPartial = loadedCount < totalCount;
   const connectedCount = React.useMemo(() => devices.filter((d) => d.connected).length, [devices]);
-  const offlineCount = Math.max(0, loadedCount - connectedCount);
+  const offlineCount = devices.filter((d) => d.connected === false).length;
   const connectivityRate = loadedCount > 0 ? Math.round((connectedCount / loadedCount) * 100) : 0;
 
   // Calculate average sanity strictly from scored devices (no fabricated fallbacks)
@@ -111,7 +111,7 @@ export const DeviceDashboardTab: React.FC = () => {
     {
       title: 'Offline / Critical',
       value: offlineCount,
-      subtitle: `${loadedCount > 0 ? 100 - connectivityRate : 0}% offline or stale`,
+      subtitle: `${loadedCount > 0 ? Math.round((offlineCount / loadedCount) * 100) : 0}% offline`,
       icon: 'alertTriangle' as const,
       color: '#dc2626',
       bg: '#fef2f2',

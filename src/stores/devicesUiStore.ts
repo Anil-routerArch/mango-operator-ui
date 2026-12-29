@@ -11,7 +11,7 @@ export interface DevicesUiState {
   workspaceTab: DeviceWorkspaceTab;
   configSubTab: DeviceConfigSubTab;
   searchQuery: string;
-  statusFilter: 'all' | 'online' | 'offline';
+  statusFilter: 'all' | 'online' | 'offline' | 'unknown';
   unassignedOnly: boolean;
   pageIndex: number;
   pageSize: number;
@@ -22,7 +22,7 @@ export interface DevicesUiState {
   setWorkspaceTab: (tab: DeviceWorkspaceTab) => void;
   setConfigSubTab: (subTab: DeviceConfigSubTab) => void;
   setSearchQuery: (query: string) => void;
-  setStatusFilter: (filter: 'all' | 'online' | 'offline') => void;
+  setStatusFilter: (filter: 'all' | 'online' | 'offline' | 'unknown') => void;
   setUnassignedOnly: (unassigned: boolean) => void;
   setPageIndex: (pageIndex: number) => void;
   setPageSize: (pageSize: number) => void;

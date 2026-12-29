@@ -3,7 +3,7 @@ import { Box } from '@chakra-ui/react';
 import { Icon } from '@/components/icons/Icon';
 
 export interface DeviceConnectionBadgeProps {
-  connected: boolean;
+  connected?: boolean;
   deviceType?: string;
   deviceGroup?: string;
   restricted?: boolean;
@@ -23,7 +23,8 @@ export const DeviceConnectionBadge: React.FC<DeviceConnectionBadgeProps> = ({
   const type = ((deviceGroup || deviceType) || 'ap').toLowerCase();
   const isSwitch = type.includes('switch') || type.includes('ecs');
 
-  const titleText = isOnline
+  const unknown = connected === undefined;
+  const titleText = unknown ? 'Unknown - Gateway status unavailable' : isOnline
     ? `Online - Connected to Gateway${restricted ? ' (Restricted)' : ''}${simulated ? ' (Simulated)' : ''}`
     : `Offline - Disconnected${restricted ? ' (Restricted)' : ''}`;
 
@@ -44,13 +45,13 @@ export const DeviceConnectionBadge: React.FC<DeviceConnectionBadgeProps> = ({
         h={`${size}px`}
         borderRadius="full"
         border="2px solid"
-        borderColor={isOnline ? '#22c55e' : '#ef4444'}
-        bg={isOnline ? '#f0fdf4' : '#fef2f2'}
+        borderColor={unknown ? '#94a3b8' : isOnline ? '#22c55e' : '#ef4444'}
+        bg={unknown ? '#f8fafc' : isOnline ? '#f0fdf4' : '#fef2f2'}
         display="flex"
         alignItems="center"
         justifyContent="center"
         boxShadow={
-          isOnline
+          unknown ? 'none' : isOnline
             ? '0 0 0 2px rgba(34, 197, 94, 0.15)'
             : '0 0 0 2px rgba(239, 68, 68, 0.12)'
         }
@@ -120,7 +121,7 @@ export const DeviceConnectionBadge: React.FC<DeviceConnectionBadgeProps> = ({
             <circle cx="10" cy="17.5" r="1" fill="#94a3b8" />
             <circle cx="14" cy="17.5" r="1" fill="#94a3b8" />
             {/* Disconnected slash */}
-            <line x1="3" y1="3" x2="21" y2="21" stroke="#ef4444" strokeWidth="2.2" />
+            {!unknown && <line x1="3" y1="3" x2="21" y2="21" stroke="#ef4444" strokeWidth="2.2" />}
           </svg>
         )}
       </Box>
@@ -133,10 +134,10 @@ export const DeviceConnectionBadge: React.FC<DeviceConnectionBadgeProps> = ({
         w="9px"
         h="9px"
         borderRadius="full"
-        bg={isOnline ? '#22c55e' : '#ef4444'}
+        bg={unknown ? '#94a3b8' : isOnline ? '#22c55e' : '#ef4444'}
         border="1.5px solid #ffffff"
         boxShadow={
-          isOnline
+          unknown ? 'none' : isOnline
             ? '0 0 4px rgba(34, 197, 94, 0.8)'
             : '0 0 3px rgba(239, 68, 68, 0.6)'
         }
