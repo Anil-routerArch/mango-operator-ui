@@ -92,6 +92,7 @@ export const DeviceFleetTable: React.FC = () => {
     isLoading,
     refetch,
     isFetching,
+    isPlaceholderData,
     isError,
     error,
   } = usePaginatedFleetDevices({
@@ -110,6 +111,7 @@ export const DeviceFleetTable: React.FC = () => {
 
   const currentPage = isError ? undefined : paginatedData;
   const devices = currentPage?.devices ?? [];
+  const canExport = !isPlaceholderData && devices.length > 0;
 
   const currentSerials = useMemo(() => {
     return devices.map((d) => d.serialNumber);
@@ -284,14 +286,8 @@ export const DeviceFleetTable: React.FC = () => {
   };
 
   const handleExportCsv = () => {
-    if (devices.length === 0) {
-      toaster.create({
-        title: 'No Devices to Export',
-        description: 'There are no visible devices on this page matching the current filters.',
-        type: 'info',
-      });
-      return;
-    }
+    if (!canExport || !currentPage) return;
+    const exportedPageNumber = currentPage.pageIndex + 1;
 
     const headers = [
       'SerialNumber',
@@ -355,7 +351,7 @@ export const DeviceFleetTable: React.FC = () => {
     const link = document.createElement('a');
     link.href = url;
     const filterLabel = statusFilter !== 'all' ? '_filtered' : '';
-    const filename = `mango_devices_page_${pageIndex + 1}${filterLabel}_${devices.length}_devices_${Date.now()}.csv`;
+    const filename = `mango_devices_page_${exportedPageNumber}${filterLabel}_${devices.length}_devices_${Date.now()}.csv`;
     link.setAttribute('download', filename);
     document.body.appendChild(link);
     link.click();
@@ -364,7 +360,7 @@ export const DeviceFleetTable: React.FC = () => {
 
     toaster.create({
       title: 'CSV Export Downloaded',
-      description: `Exported ${devices.length} device${devices.length === 1 ? '' : 's'} (Page ${pageIndex + 1} of ${totalPages}) to CSV.`,
+      description: `Exported ${devices.length} device${devices.length === 1 ? '' : 's'} (Page ${exportedPageNumber} of ${currentPage.totalPages}) to CSV.`,
       type: 'info',
     });
   };
@@ -429,6 +425,7 @@ export const DeviceFleetTable: React.FC = () => {
             borderColor={themeColors.input.iconBtnBorder}
             color={themeColors.brand.accent}
             _hover={{ bg: themeColors.brand.accentLight }}
+            disabled={!canExport}
             onClick={handleExportCsv}
             title={`Export Current Page (${devices.length} visible devices) to CSV`}
           >

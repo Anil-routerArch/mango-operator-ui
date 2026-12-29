@@ -2478,7 +2478,7 @@ test('CSV export uses filtered visible fleet records, neutralizes formula inject
     'Button tooltip must clearly state scope and device count'
   );
   assert.ok(
-    fleetTableContent.includes('mango_devices_page_${pageIndex + 1}'),
+    fleetTableContent.includes('mango_devices_page_${exportedPageNumber}'),
     'Filename must explicitly indicate the page number'
   );
 
