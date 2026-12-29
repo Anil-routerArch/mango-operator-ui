@@ -78,13 +78,15 @@ export const formatUptime = (seconds?: number): string => {
  * Any errors (e.g. 401, 403, 500) propagate cleanly to React Query.
  */
 export const getPaginatedFleetDevices = async (
-  options?: FleetFetchOptions
+  options?: FleetFetchOptions,
+  signal?: AbortSignal,
 ): Promise<PaginatedFleetResponse> => {
   const pageIndex = Math.max(0, options?.pageIndex ?? 0);
   const pageSize = Math.max(1, options?.pageSize ?? 10);
   const unassignedOnly = Boolean(options?.unassignedOnly);
 
   const res = await axiosMdu.get<PaginatedFleetResponse>('devices', {
+    signal,
     params: {
       pageIndex,
       pageSize,
@@ -110,7 +112,7 @@ export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
       unassignedOnly,
       availability,
     ],
-    queryFn: () => getPaginatedFleetDevices(options),
+    queryFn: ({ signal }) => getPaginatedFleetDevices(options, signal),
     refetchInterval: 15000,
     staleTime: 10000,
     placeholderData: (previousData, previousQuery) =>

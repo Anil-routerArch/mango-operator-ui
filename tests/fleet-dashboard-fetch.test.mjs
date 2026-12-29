@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 
 // Compile the production fetcher with an injected HTTP client; exercise its actual pagination.
 const source = fs.readFileSync(new URL('../src/api/devices.ts', import.meta.url), 'utf8');
@@ -116,17 +117,23 @@ test('fleet availability is sent to MDU and switching filters drops previous-pag
   const calls = [];
   const response = { devices: [{ serialNumber: '0020', connected: true }], totalCount: 1 };
   const axiosMdu = {
-    get: async (url, { params }) => {
-      calls.push({ url, params });
+    get: async (url, { params, signal }) => {
+      calls.push({ url, params, signal });
+      if (signal && params.availability === 'online') {
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
       return { data: response };
     },
   };
   new Function('exports', 'axiosMdu', 'useQuery', compiled)(exports, axiosMdu, (options) => options);
   const all = exports.usePaginatedFleetDevices({ pageIndex: 1, unassignedOnly: true });
   const online = exports.usePaginatedFleetDevices({ availability: 'online', unassignedOnly: true });
-  assert.equal(await online.queryFn(), response);
+  assert.equal(await online.queryFn({}), response);
   assert.deepEqual(calls, [{
     url: 'devices',
+    signal: undefined,
     params: { pageIndex: 0, pageSize: 10, unassignedOnly: true, availability: 'online' },
   }]);
   assert.equal(online.placeholderData(response, all), undefined);
@@ -134,8 +141,24 @@ test('fleet availability is sent to MDU and switching filters drops previous-pag
   assert.equal(onlineNext.placeholderData(response, online), response);
   const unknown = exports.usePaginatedFleetDevices({ availability: 'unknown', unassignedOnly: true });
   assert.equal(unknown.placeholderData(response, online), undefined);
-  await unknown.queryFn();
+  await unknown.queryFn({});
   assert.equal(calls.at(-1).params.availability, 'unknown');
+
+  const queryClient = new QueryClient();
+  const observer = new QueryObserver(queryClient, online);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const pending = calls.at(-1);
+    assert.equal(pending.params.availability, 'online');
+    assert.equal(pending.signal.aborted, false);
+    observer.setOptions(unknown);
+    assert.equal(pending.signal.aborted, true);
+    assert.equal(calls.at(-1).params.availability, 'unknown');
+    assert.equal(calls.at(-1).signal.aborted, false);
+  } finally {
+    unsubscribe();
+    queryClient.clear();
+  }
 });
 
 test('unknown fleet connectivity is excluded from the offline count', () => {
