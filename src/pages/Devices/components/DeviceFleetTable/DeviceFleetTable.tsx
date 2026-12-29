@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box,
@@ -24,6 +24,7 @@ import {
   useBlinkDeviceLeds,
   useLaunchRttySession,
 } from '@/api/devices';
+import { subscribeToResourceDenials } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { normalizeFmsSerial, useFleetFirmwareAge } from '@/api/fms/devices';
 import { isFmsBootstrapPendingError } from '@/api/fms/errors';
@@ -72,6 +73,14 @@ export const DeviceFleetTable: React.FC = () => {
   const [deleteTargetSerial, setDeleteTargetSerial] = useState<string | null>(null);
   const [menuAction, setMenuAction] = useState<FleetDeviceMenuAction | null>(null);
   const [menuActionDevice, setMenuActionDevice] = useState<UnifiedFleetDevice | null>(null);
+  const [deniedAt, setDeniedAt] = useState<number | null>(null);
+
+  useEffect(() => subscribeToResourceDenials(() => {
+    setDeniedAt((previous) => previous ?? Date.now());
+    setDeleteTargetSerial(null);
+    setMenuAction(null);
+    setMenuActionDevice(null);
+  }), []);
 
   const handleSelectDevice = (serial: string, tab: DeviceWorkspaceTab = 'overview') => {
     selectDevice(serial, tab);
@@ -89,10 +98,12 @@ export const DeviceFleetTable: React.FC = () => {
 
   const {
     data: paginatedData,
+    dataUpdatedAt,
     isLoading,
     refetch,
     isFetching,
     isPlaceholderData,
+    isSuccess,
     isError,
     error,
   } = usePaginatedFleetDevices({
@@ -100,7 +111,7 @@ export const DeviceFleetTable: React.FC = () => {
     pageSize,
     unassignedOnly,
     availability: statusFilter === 'all' ? undefined : statusFilter,
-  });
+  }, deniedAt === null);
 
   const rebootMutation = useRebootDevice();
   const wifiScanMutation = useWifiScanDevice();
@@ -109,9 +120,24 @@ export const DeviceFleetTable: React.FC = () => {
   const blinkMutation = useBlinkDeviceLeds();
   const rttyMutation = useLaunchRttySession();
 
-  const currentPage = isError ? undefined : paginatedData;
-  const devices = currentPage?.devices ?? [];
-  const canExport = !isPlaceholderData && devices.length > 0;
+  // Clearing the query cache does not clear data retained by a mounted observer.
+  const recovered = deniedAt !== null && isSuccess && !isPlaceholderData && dataUpdatedAt > deniedAt;
+  const awaitingAuthorizedPage = deniedAt !== null && !recovered;
+  const currentPage = isError || awaitingAuthorizedPage ? undefined : paginatedData;
+
+  if (recovered) setDeniedAt(null);
+
+  const devices = useMemo(() => currentPage?.devices ?? [], [currentPage]);
+  const lastValidPageIndex = isSuccess && !isPlaceholderData && currentPage &&
+    currentPage.pageIndex === pageIndex && currentPage.pageSize === pageSize
+    ? Math.max(0, currentPage.totalPages - 1)
+    : pageIndex;
+  const needsPageCorrection = pageIndex > lastValidPageIndex;
+  const canExport = !isPlaceholderData && !needsPageCorrection && devices.length > 0;
+
+  useEffect(() => {
+    if (needsPageCorrection && !isFetching) setPageIndex(lastValidPageIndex);
+  }, [isFetching, lastValidPageIndex, needsPageCorrection, setPageIndex]);
 
   const currentSerials = useMemo(() => {
     return devices.map((d) => d.serialNumber);
@@ -458,14 +484,14 @@ export const DeviceFleetTable: React.FC = () => {
         overflow="hidden"
         boxShadow="0 1px 3px rgba(0,0,0,0.04)"
       >
-        {isLoading ? (
+        {isLoading || needsPageCorrection ? (
           <Flex justify="center" align="center" minH="340px" direction="column" gap={3}>
             <Spinner size="lg" color={themeColors.brand.accent} />
             <Text fontSize="13px" color={themeColors.text.muted}>
               Synchronizing fleet devices across gateway and inventory...
             </Text>
           </Flex>
-        ) : isError ? (
+        ) : isError || awaitingAuthorizedPage ? (
           <Flex justify="center" align="center" minH="300px" direction="column" gap={3} p={6}>
             <Box color="#dc2626">
               <Icon name="alertTriangle" size={36} />
@@ -474,7 +500,9 @@ export const DeviceFleetTable: React.FC = () => {
               Failed to load fleet devices
             </Text>
             <Text fontSize="13px" color={themeColors.text.secondary} textAlign="center" maxW="460px">
-              {getApiErrorMessage(error, 'An error occurred while communicating with the MDU service. Please check your connectivity and try again.')}
+              {getApiErrorMessage(error, awaitingAuthorizedPage
+                ? 'Fleet data was cleared after an access denial. Retry to check your current access.'
+                : 'An error occurred while communicating with the MDU service. Please check your connectivity and try again.')}
             </Text>
             <Button
               size="sm"
@@ -851,7 +879,7 @@ export const DeviceFleetTable: React.FC = () => {
           totalPages={totalPages}
           onPageChange={(newIdx) => setPageIndex(newIdx)}
           onPageSizeChange={(newSize) => setPageSize(newSize)}
-          isDisabled={isLoading || isFetching || isError}
+          isDisabled={isLoading || isFetching || isError || needsPageCorrection || awaitingAuthorizedPage}
         />
       </Box>
 

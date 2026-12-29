@@ -183,6 +183,17 @@ export const teardownSessionAndReload = () => {
   }
 };
 
+const resourceDenialListeners = new Set<() => void>();
+
+export const subscribeToResourceDenials = (listener: () => void) => {
+  resourceDenialListeners.add(listener);
+  return () => { resourceDenialListeners.delete(listener); };
+};
+
+const notifyResourceDenial = () => {
+  resourceDenialListeners.forEach((listener) => listener());
+};
+
 const handleResponseError = (error: AxiosError<ApiErrorData>) => {
   if (error.response) {
     const { status, data } = error.response;
@@ -207,6 +218,7 @@ const handleResponseError = (error: AxiosError<ApiErrorData>) => {
       // A valid session may have lost an RBAC grant. Protected cached results
       // can no longer be trusted, but an ordinary authorization denial must
       // not terminate the user's session.
+      notifyResourceDenial();
       clearAuthenticatedQueryCache();
     }
 
@@ -239,6 +251,7 @@ coreAxiosInstances.forEach((client) => {
 axiosMdu.interceptors.response.use(undefined, (error: AxiosError) => {
   if (error.response?.status === 403) {
     // Dashboard must receive the error before it removes its own active queries.
+    notifyResourceDenial();
     clearAuthenticatedQueryCache((error.config as DashboardRequestConfig | undefined)?.dashboardHandlesDenial);
   }
   return Promise.reject(error);

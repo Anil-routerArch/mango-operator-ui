@@ -122,7 +122,7 @@ test('DeviceFleetTable renders error and retry state on MDU failure instead of m
 
   // Verify pagination is disabled during error
   assert.ok(
-    content.includes('isDisabled={isLoading || isFetching || isError}'),
+    content.includes('isDisabled={isLoading || isFetching || isError || needsPageCorrection || awaitingAuthorizedPage}'),
     'DevicePaginationControls must be disabled when isError is true'
   );
 });
@@ -2435,7 +2435,7 @@ test('CSV export uses filtered visible fleet records, neutralizes formula inject
 
   // Both rendering and CSV export use the same server-filtered page.
   assert.ok(fleetTableContent.includes("availability: statusFilter === 'all' ? undefined : statusFilter"));
-  assert.ok(fleetTableContent.includes('const devices = currentPage?.devices ?? []'));
+  assert.ok(fleetTableContent.includes('currentPage?.devices ?? []'));
   assert.ok(fleetTableContent.includes('devices.map((dev) =>'));
   assert.ok(fleetTableContent.includes('const rows = devices.map'));
 

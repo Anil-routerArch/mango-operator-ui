@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Combobox, Portal, Text, createListCollection } from '@chakra-ui/react';
-import { axiosProv } from '@/api/client';
+import { axiosProv, subscribeToResourceDenials } from '@/api/client';
 import { getApiErrorMessage } from '@/api/errors';
 import { themeColors } from '@/theme';
 
@@ -22,6 +22,10 @@ export const DeviceSerialSearch = ({ onSelect }: { onSelect: (serial: string) =>
     if (!canSearch) return;
 
     const controller = new AbortController();
+    const unsubscribe = subscribeToResourceDenials(() => {
+      controller.abort();
+      setResult({ serialNumbers: [], error: 'Search results cleared after an access denial.' });
+    });
     const timer = window.setTimeout(async () => {
       try {
         const { data } = await axiosProv.get<{ serialNumbers: string[] }>('serialNumberSearch', {
@@ -39,6 +43,7 @@ export const DeviceSerialSearch = ({ onSelect }: { onSelect: (serial: string) =>
     }, 300);
 
     return () => {
+      unsubscribe();
       window.clearTimeout(timer);
       controller.abort();
     };

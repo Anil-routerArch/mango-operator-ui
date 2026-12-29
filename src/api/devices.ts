@@ -101,7 +101,7 @@ export const getPaginatedFleetDevices = async (
 /**
  * Hook for paginated fleet devices with RBAC-scoping.
  */
-export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
+export const usePaginatedFleetDevices = (options?: FleetFetchOptions, enabled = true) => {
   const unassignedOnly = Boolean(options?.unassignedOnly);
   const availability = options?.availability;
   return useQuery({
@@ -113,6 +113,7 @@ export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
       availability,
     ],
     queryFn: ({ signal }) => getPaginatedFleetDevices(options, signal),
+    enabled,
     refetchInterval: 15000,
     staleTime: 10000,
     placeholderData: (previousData, previousQuery) =>
