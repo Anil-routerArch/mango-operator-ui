@@ -134,10 +134,32 @@ export const useSuspendUser = () => {
       const { data } = await axiosSec.put(`user/${id}`, { suspended });
       return data;
     },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['users'] });
-      queryClient.invalidateQueries({ queryKey: ['users', variables.id] });
-      queryClient.invalidateQueries({ queryKey: ['policyOverview'] });
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['users'] }),
+      queryClient.invalidateQueries({ queryKey: ['policyOverview'] }),
+    ]),
+  });
+};
+
+const userSecurityActionParams = {
+  'verify-email': 'email_verification',
+  'reset-mfa': 'resetMFA',
+  'reset-password': 'forgotPassword',
+} as const;
+
+export type UserSecurityAction = keyof typeof userSecurityActionParams;
+
+export const useUserSecurityAction = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, action }: { id: string; action: UserSecurityAction }) => {
+      await axiosSec.put(`user/${id}`, {}, { params: { [userSecurityActionParams[action]]: true } });
+    },
+    onSuccess: (_, { action }) => {
+      if (action !== 'reset-password') {
+        return queryClient.invalidateQueries({ queryKey: ['users'] });
+      }
     },
   });
 };
@@ -463,6 +485,8 @@ export interface ApiRequirements {
   accessPolicyLink: string;
   isLoaded: boolean;
   isLoading: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 }
 
 export const DEFAULT_PASSWORD_PATTERN =
@@ -481,7 +505,7 @@ export const useGetRequirements = () => {
 };
 
 export const useApiRequirements = (): ApiRequirements => {
-  const { data: requirements, isLoading, isSuccess } = useGetRequirements();
+  const { data: requirements, isLoading, isFetching, isSuccess, refetch } = useGetRequirements();
 
   return useMemo(() => {
     const secBase = getSecBaseUrl().split('/api/v1')[0];
@@ -507,8 +531,10 @@ export const useApiRequirements = (): ApiRequirements => {
       accessPolicyLink: resolveLink(true, requirements?.accessPolicy),
       isLoaded: isSuccess && requirements !== undefined,
       isLoading,
+      isFetching,
+      refetch,
     };
-  }, [requirements, isLoading, isSuccess]);
+  }, [requirements, isLoading, isFetching, isSuccess, refetch]);
 };
 
 export const testPasswordPattern = (password: string, pattern?: string | null): boolean => {
@@ -529,23 +555,19 @@ export const testPasswordPattern = (password: string, pattern?: string | null): 
 
 export const getPasswordRequirementsDescription = (pattern?: string | null): string => {
   const raw = pattern || DEFAULT_PASSWORD_PATTERN;
-  let minLen = 8;
-  const lenMatch = raw.match(/\{(\d+),/);
-  if (lenMatch && lenMatch[1]) {
-    minLen = parseInt(lenMatch[1], 10);
+  const standardPrefix = DEFAULT_PASSWORD_PATTERN.slice(0, -'.{8,}$'.length);
+  if (raw.startsWith(standardPrefix)) {
+    const min = raw.slice(standardPrefix.length).match(/^\.\{(\d+),\}\$$/)?.[1];
+    if (min !== undefined) return `Min ${min} chars, uppercase, lowercase, number & symbol`;
   }
 
-  const parts: string[] = [`Min ${minLen} chars`];
-  if (raw.includes('[A-Z]')) parts.push('uppercase');
-  if (raw.includes('[a-z]')) parts.push('lowercase');
-  if (raw.includes('[0-9]')) parts.push('number');
-  if (raw.includes('?') || raw.includes('!') || raw.includes('@') || raw.includes('$')) {
-    parts.push('symbol');
-  }
+  const alphanumeric = raw.match(/^\^\[A-Za-z0-9\]\{(\d+),\}\$$/)?.[1];
+  if (alphanumeric !== undefined) return `Min ${alphanumeric} characters · Letters and digits only`;
 
-  if (parts.length <= 1) return `Min ${minLen} characters`;
-  const last = parts.pop();
-  return `${parts.join(', ')} & ${last}`;
+  const min = raw.match(/^\^\.\{(\d+),\}\$$/)?.[1];
+  if (min !== undefined) return `Min ${min} characters`;
+
+  return 'Choose a password that meets your organization’s password policy.';
 };
 
 export interface PasswordPolicyRule {
