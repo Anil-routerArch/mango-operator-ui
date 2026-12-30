@@ -39,7 +39,7 @@ const { output } = await build({
 const entry = output.find((chunk) => chunk.type === 'chunk' && chunk.isEntry);
 const bundlePath = path.join(buildDir, entry.fileName);
 await writeFile(bundlePath, entry.code);
-const { LoginPage, UsersPage, Toaster, toaster, axiosSec, setApiToken, queryClient, useAuthStore, useUsersUiStore, system } =
+const { LoginPage, UsersPage, Toaster, toaster, axiosSec, setApiToken, queryClient, useAuthStore, useUsersUiStore, system, DEFAULT_PASSWORD_PATTERN } =
   await import(pathToFileURL(bundlePath));
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
@@ -220,6 +220,61 @@ test('required password change renders validation and OWSEC rejection messages',
   assert.ok(button('Sign In', host));
   assert.equal(alertText(host), '');
 });
+
+for (const { pattern, hint, accepted, rejected = [] } of [
+  {
+    pattern: '^[A-Za-z0-9]{12,}$',
+    hint: /Min 12 characters · Letters and digits only/,
+    accepted: 'ExampleTest1',
+    rejected: ['ExampleTest1!', 'ShortName1'],
+  },
+  {
+    pattern: '^(?=.*[A-Z]).{10,}$',
+    hint: /meets your organization’s password policy/,
+    accepted: 'Example123',
+  },
+  {
+    pattern: '^(?:ab){3}$',
+    hint: /meets your organization’s password policy/,
+    accepted: 'ababab',
+  },
+  ...[8, 12].map((min) => ({
+    pattern: DEFAULT_PASSWORD_PATTERN.replace('{8,}', `{${min},}`),
+    hint: new RegExp(`Min ${min} chars, uppercase, lowercase, number & symbol`),
+    accepted: 'ExampleTest1!',
+    rejected: ['ExampleTest12'],
+  })),
+]) {
+  test(`required password guidance matches the configured policy ${pattern}`, async (t) => {
+    const { host, requests } = await mount(t, LoginPage, ({ url, body }) => {
+      if (url === 'oauth2?requirements=true') return { data: { passwordPattern: pattern } };
+      if (!body.newPassword) {
+        return { status: 403, data: { ErrorCode: 1, ErrorDescription: '1: Password change required.' } };
+      }
+      return { status: 403, data: { ErrorCode: 3, ErrorDescription: '3: Password already used.' } };
+    });
+    await startLogin(host);
+    await until(() => assert.match(host.textContent, hint));
+    assert.ok([...host.querySelectorAll('a')].some((link) => link.textContent === 'Password policy'));
+    if (pattern.startsWith('^[A-Za-z0-9]') || pattern === '^(?=.*[A-Z]).{10,}$') {
+      assert.doesNotMatch(host.textContent, /symbol/i);
+    }
+
+    const [password, confirmation] = host.querySelectorAll('input[autocomplete=new-password]');
+    for (const candidate of rejected) {
+      await enter(password, candidate);
+      await enter(confirmation, candidate);
+      await click('Change password', host);
+      assert.match(alertText(host), /meets the password policy/);
+      assert.equal(requests.filter(({ body }) => body?.newPassword).length, 0);
+    }
+    await enter(password, accepted);
+    await enter(confirmation, accepted);
+    await click('Change password', host);
+    await until(() => assert.match(alertText(host), /Password already used/));
+    assert.deepEqual(requests.flatMap(({ body }) => body?.newPassword ? [body.newPassword] : []), [accepted]);
+  });
+}
 
 test('pending email verification renders its sign-in guidance', async (t) => {
   const { host } = await mount(t, LoginPage, () => ({

@@ -6,3 +6,4 @@ export { queryClient } from '@/api/queryClient';
 export { useAuthStore } from '@/stores/authStore';
 export { useUsersUiStore } from '@/stores/usersUiStore';
 export { system } from '@/theme';
+export { DEFAULT_PASSWORD_PATTERN } from '@/api/users';

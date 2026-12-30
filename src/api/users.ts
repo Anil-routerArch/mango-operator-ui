@@ -555,23 +555,19 @@ export const testPasswordPattern = (password: string, pattern?: string | null): 
 
 export const getPasswordRequirementsDescription = (pattern?: string | null): string => {
   const raw = pattern || DEFAULT_PASSWORD_PATTERN;
-  let minLen = 8;
-  const lenMatch = raw.match(/\{(\d+),/);
-  if (lenMatch && lenMatch[1]) {
-    minLen = parseInt(lenMatch[1], 10);
+  const standardPrefix = DEFAULT_PASSWORD_PATTERN.slice(0, -'.{8,}$'.length);
+  if (raw.startsWith(standardPrefix)) {
+    const min = raw.slice(standardPrefix.length).match(/^\.\{(\d+),\}\$$/)?.[1];
+    if (min !== undefined) return `Min ${min} chars, uppercase, lowercase, number & symbol`;
   }
 
-  const parts: string[] = [`Min ${minLen} chars`];
-  if (raw.includes('[A-Z]')) parts.push('uppercase');
-  if (raw.includes('[a-z]')) parts.push('lowercase');
-  if (raw.includes('[0-9]')) parts.push('number');
-  if (raw.includes('?') || raw.includes('!') || raw.includes('@') || raw.includes('$')) {
-    parts.push('symbol');
-  }
+  const alphanumeric = raw.match(/^\^\[A-Za-z0-9\]\{(\d+),\}\$$/)?.[1];
+  if (alphanumeric !== undefined) return `Min ${alphanumeric} characters · Letters and digits only`;
 
-  if (parts.length <= 1) return `Min ${minLen} characters`;
-  const last = parts.pop();
-  return `${parts.join(', ')} & ${last}`;
+  const min = raw.match(/^\^\.\{(\d+),\}\$$/)?.[1];
+  if (min !== undefined) return `Min ${min} characters`;
+
+  return 'Choose a password that meets your organization’s password policy.';
 };
 
 export interface PasswordPolicyRule {
