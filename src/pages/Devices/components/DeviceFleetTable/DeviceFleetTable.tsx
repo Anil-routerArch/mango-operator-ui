@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box,
@@ -6,7 +6,6 @@ import {
   Flex,
   HStack,
   IconButton,
-  Input,
   Spinner,
   Text,
   VStack,
@@ -26,11 +25,13 @@ import {
   useBlinkDeviceLeds,
   useLaunchRttySession,
 } from '@/api/devices';
+import { subscribeToResourceDenials } from '@/api/queryClient';
 import { getApiErrorMessage, isAuthorizationError } from '@/api/errors';
 import { normalizeFmsSerial, useFleetFirmwareAge } from '@/api/fms/devices';
 import { isFmsBootstrapPendingError } from '@/api/fms/errors';
 import { assertDeviceCommandSucceeded, getDeviceCommandSuccessTitle } from '@/api/deviceCommandStatus';
 import { toaster } from '@/components/ui/toaster';
+import { DeviceSerialSearch } from './DeviceSerialSearch';
 import { DevicePaginationControls } from './DevicePaginationControls';
 import { CreateDeviceDialog } from './CreateDeviceDialog';
 import { DeviceRowActions, type FleetDeviceMenuAction } from './DeviceRowActions';
@@ -61,8 +62,6 @@ export const DeviceFleetTable: React.FC = () => {
 
   const {
     selectDevice,
-    searchQuery,
-    setSearchQuery,
     statusFilter,
     setStatusFilter,
     unassignedOnly,
@@ -79,6 +78,11 @@ export const DeviceFleetTable: React.FC = () => {
   const [showCreate, setShowCreate] = useState(false);
   const role = useAuthStore((state) => state.user?.userRole?.toLowerCase());
   const canCreate = role === 'root' || role === 'admin';
+  useEffect(() => subscribeToResourceDenials(() => {
+    setDeleteTargetSerial(null);
+    setMenuAction(null);
+    setMenuActionDevice(null);
+  }), []);
 
   const handleSelectDevice = (serial: string, tab: DeviceWorkspaceTab = 'overview') => {
     selectDevice(serial, tab);
@@ -99,12 +103,15 @@ export const DeviceFleetTable: React.FC = () => {
     isLoading,
     refetch,
     isFetching,
+    isPlaceholderData,
+    isSuccess,
     isError,
     error,
   } = usePaginatedFleetDevices({
     pageIndex,
     pageSize,
     unassignedOnly,
+    availability: statusFilter === 'all' ? undefined : statusFilter,
   });
 
   const rebootMutation = useRebootDevice();
@@ -114,39 +121,28 @@ export const DeviceFleetTable: React.FC = () => {
   const blinkMutation = useBlinkDeviceLeds();
   const rttyMutation = useLaunchRttySession();
 
-  const authorizedPage = isAuthorizationError(error) ? undefined : paginatedData;
-  const devices = authorizedPage?.devices ?? [];
+  const currentPage = isError || isAuthorizationError(error) ? undefined : paginatedData;
+  const devices = useMemo(() => currentPage?.devices ?? [], [currentPage]);
+  const lastValidPageIndex = isSuccess && !isPlaceholderData && currentPage &&
+    currentPage.pageIndex === pageIndex && currentPage.pageSize === pageSize
+    ? Math.max(0, currentPage.totalPages - 1)
+    : pageIndex;
+  const needsPageCorrection = pageIndex > lastValidPageIndex;
+  const canExport = !isPlaceholderData && !needsPageCorrection && devices.length > 0;
+
+  useEffect(() => {
+    if (needsPageCorrection && !isFetching) setPageIndex(lastValidPageIndex);
+  }, [isFetching, lastValidPageIndex, needsPageCorrection, setPageIndex]);
 
   const currentSerials = useMemo(() => {
     return devices.map((d) => d.serialNumber);
   }, [devices]);
 
   useDeviceEventsStream(currentSerials);
-  const totalCount = authorizedPage?.totalCount ?? 0;
-  const totalPages = authorizedPage?.totalPages ?? 1;
+  const totalCount = currentPage?.totalCount ?? 0;
+  const totalPages = currentPage?.totalPages ?? 1;
 
-  // Filter devices on the current page by search term and status
-  const filteredDevices = useMemo(() => {
-    return devices.filter((d) => {
-      if (statusFilter === 'online' && !d.connected) return false;
-      if (statusFilter === 'offline' && d.connected) return false;
-
-      if (!searchQuery) return true;
-      const term = searchQuery.toLowerCase();
-      return (
-        d.serialNumber.toLowerCase().includes(term) ||
-        (d.name && d.name.toLowerCase().includes(term)) ||
-        (d.entityName && d.entityName.toLowerCase().includes(term)) ||
-        (d.venueName && d.venueName.toLowerCase().includes(term)) ||
-        (d.subscriberEmail && d.subscriberEmail.toLowerCase().includes(term)) ||
-        (d.model && d.model.toLowerCase().includes(term)) ||
-        (d.ipAddress && d.ipAddress.includes(term)) ||
-        (d.macAddress && d.macAddress.toLowerCase().includes(term))
-      );
-    });
-  }, [devices, statusFilter, searchQuery]);
-
-  const visiblePageSerials = filteredDevices.map((device) => device.serialNumber);
+  const visiblePageSerials = devices.map((device) => device.serialNumber);
   const { data: firmwareAges, error: firmwareAgeError } = useFleetFirmwareAge(visiblePageSerials, !isError);
 
   const handleCopyIp = (e: React.MouseEvent, ip: string) => {
@@ -311,14 +307,8 @@ export const DeviceFleetTable: React.FC = () => {
   };
 
   const handleExportCsv = () => {
-    if (filteredDevices.length === 0) {
-      toaster.create({
-        title: 'No Devices to Export',
-        description: 'There are no visible devices on this page matching the current filters.',
-        type: 'info',
-      });
-      return;
-    }
+    if (!canExport || !currentPage) return;
+    const exportedPageNumber = currentPage.pageIndex + 1;
 
     const headers = [
       'SerialNumber',
@@ -346,9 +336,9 @@ export const DeviceFleetTable: React.FC = () => {
       'CertExpiry',
     ];
 
-    const rows = filteredDevices.map((d) => [
+    const rows = devices.map((d) => [
       d.serialNumber,
-      d.connected ? 'Online' : 'Offline',
+      d.connected === undefined ? 'Unknown' : d.connected ? 'Online' : 'Offline',
       d.memoryUsedPct !== undefined ? `${d.memoryUsedPct}%` : '',
       d.sanity !== undefined ? `${d.sanity}%` : '',
       d.load !== undefined ? `${d.load}%` : '',
@@ -381,8 +371,8 @@ export const DeviceFleetTable: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const filterLabel = searchQuery || statusFilter !== 'all' ? '_filtered' : '';
-    const filename = `mango_devices_page_${pageIndex + 1}${filterLabel}_${filteredDevices.length}_devices_${Date.now()}.csv`;
+    const filterLabel = statusFilter !== 'all' ? '_filtered' : '';
+    const filename = `mango_devices_page_${exportedPageNumber}${filterLabel}_${devices.length}_devices_${Date.now()}.csv`;
     link.setAttribute('download', filename);
     document.body.appendChild(link);
     link.click();
@@ -391,7 +381,7 @@ export const DeviceFleetTable: React.FC = () => {
 
     toaster.create({
       title: 'CSV Export Downloaded',
-      description: `Exported ${filteredDevices.length} device${filteredDevices.length === 1 ? '' : 's'} (Page ${pageIndex + 1} of ${totalPages}) to CSV.`,
+      description: `Exported ${devices.length} device${devices.length === 1 ? '' : 's'} (Page ${exportedPageNumber} of ${currentPage.totalPages}) to CSV.`,
       type: 'info',
     });
   };
@@ -406,26 +396,11 @@ export const DeviceFleetTable: React.FC = () => {
             {totalCount} Devices
           </Text>
 
-          {/* Search Box */}
-          <Box position="relative" flex="1" minW="260px">
-            <Input
-              size="sm"
-              placeholder="Search MACs or radius clients"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              borderColor={themeColors.input.border}
-              borderRadius="6px"
-              pl="32px"
-              bg="#ffffff"
-            />
-            <Box position="absolute" left="10px" top="8px" color={themeColors.text.muted}>
-              <Icon name="search" size={15} />
-            </Box>
-          </Box>
+          <DeviceSerialSearch onSelect={handleSelectDevice} />
 
           {/* Status Filter Segmented Controls */}
           <HStack gap={1} bg="#f1f5f9" p={1} borderRadius="6px">
-            {(['all', 'online', 'offline'] as const).map((st) => (
+            {(['all', 'online', 'offline', 'unknown'] as const).map((st) => (
               <Button
                 key={st}
                 size="xs"
@@ -471,8 +446,9 @@ export const DeviceFleetTable: React.FC = () => {
             borderColor={themeColors.input.iconBtnBorder}
             color={themeColors.brand.accent}
             _hover={{ bg: themeColors.brand.accentLight }}
+            disabled={!canExport}
             onClick={handleExportCsv}
-            title={`Export Current Page (${filteredDevices.length} visible devices) to CSV`}
+            title={`Export Current Page (${devices.length} visible devices) to CSV`}
           >
             <Icon name="upload" size={15} />
           </IconButton>
@@ -510,7 +486,7 @@ export const DeviceFleetTable: React.FC = () => {
         overflow="hidden"
         boxShadow="0 1px 3px rgba(0,0,0,0.04)"
       >
-        {isLoading ? (
+        {isLoading || needsPageCorrection ? (
           <Flex justify="center" align="center" minH="340px" direction="column" gap={3}>
             <Spinner size="lg" color={themeColors.brand.accent} />
             <Text fontSize="13px" color={themeColors.text.muted}>
@@ -541,7 +517,7 @@ export const DeviceFleetTable: React.FC = () => {
               Retry
             </Button>
           </Flex>
-        ) : filteredDevices.length === 0 ? (
+        ) : devices.length === 0 ? (
           <Flex justify="center" align="center" minH="280px" color={themeColors.text.muted}>
             <Text fontSize="14px">No devices match your filter criteria.</Text>
           </Flex>
@@ -594,7 +570,7 @@ export const DeviceFleetTable: React.FC = () => {
               </Flex>
 
               {/* Table Rows */}
-              {filteredDevices.map((dev) => {
+              {devices.map((dev) => {
                 const isOnline = Boolean(dev.connected);
                 const memoryVal = dev.memoryUsedPct ?? dev.memoryUsed;
                 const loadVal = dev.load;
@@ -617,7 +593,7 @@ export const DeviceFleetTable: React.FC = () => {
                     {/* 1. Dedicated Online / Offline Hardware Badge */}
                     <Box w="45px" minW="45px" flexShrink={0} display="flex" justifyContent="center">
                       <DeviceConnectionBadge
-                        connected={Boolean(dev.connected)}
+                        connected={dev.connected}
                         deviceType={dev.deviceType || dev.model}
                         deviceGroup={dev.deviceGroup}
                         restricted={Boolean(dev.restricted)}
@@ -896,14 +872,14 @@ export const DeviceFleetTable: React.FC = () => {
         )}
 
         {/* Modular Pagination Controls */}
-        {authorizedPage && <DevicePaginationControls
+        {currentPage && <DevicePaginationControls
           pageIndex={pageIndex}
           pageSize={pageSize}
           totalCount={totalCount}
           totalPages={totalPages}
           onPageChange={(newIdx) => setPageIndex(newIdx)}
           onPageSizeChange={(newSize) => setPageSize(newSize)}
-          isDisabled={isLoading || isFetching || isError}
+          isDisabled={isLoading || isFetching || isError || needsPageCorrection}
         />}
       </Box>
 

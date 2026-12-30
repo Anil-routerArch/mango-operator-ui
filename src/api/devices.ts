@@ -135,17 +135,20 @@ export const formatUptime = (seconds?: number): string => {
  * Any errors (e.g. 401, 403, 500) propagate cleanly to React Query.
  */
 export const getPaginatedFleetDevices = async (
-  options?: FleetFetchOptions
+  options?: FleetFetchOptions,
+  signal?: AbortSignal,
 ): Promise<PaginatedFleetResponse> => {
   const pageIndex = Math.max(0, options?.pageIndex ?? 0);
   const pageSize = Math.max(1, options?.pageSize ?? 10);
   const unassignedOnly = Boolean(options?.unassignedOnly);
 
   const res = await axiosMdu.get<PaginatedFleetResponse>('devices', {
+    signal,
     params: {
       pageIndex,
       pageSize,
       unassignedOnly,
+      availability: options?.availability,
     },
   });
 
@@ -156,14 +159,17 @@ export const getPaginatedFleetDevices = async (
  * Hook for paginated fleet devices with RBAC-scoping.
  */
 export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
+  const unassignedOnly = Boolean(options?.unassignedOnly);
+  const availability = options?.availability;
   return useQuery({
     queryKey: [
       'paginated-fleet-devices',
       options?.pageIndex ?? 0,
       options?.pageSize ?? 10,
-      Boolean(options?.unassignedOnly),
+      unassignedOnly,
+      availability,
     ],
-    queryFn: () => getPaginatedFleetDevices(options),
+    queryFn: ({ signal }) => getPaginatedFleetDevices(options, signal),
     enabled: protectedEnabled(),
     refetchInterval: 15_000,
     staleTime: 10000,
@@ -391,7 +397,7 @@ export const useDeviceEventsStream = (serials: string[]) => {
       pendingPatches.clear();
 
       queryClient.setQueriesData<PaginatedFleetResponse>(
-        { queryKey: ['paginated-fleet-devices'] },
+        { predicate: (query) => query.queryKey[0] === 'paginated-fleet-devices' && !query.queryKey[4] },
         (old) => {
           if (!old?.devices) return old;
           let changed = false;

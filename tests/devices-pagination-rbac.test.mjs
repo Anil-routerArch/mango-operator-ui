@@ -122,7 +122,7 @@ test('DeviceFleetTable renders error and retry state on MDU failure instead of m
 
   // Verify pagination is disabled during error
   assert.ok(
-    content.includes('isDisabled={isLoading || isFetching || isError}'),
+    content.includes('isDisabled={isLoading || isFetching || isError || needsPageCorrection}'),
     'DevicePaginationControls must be disabled when isError is true'
   );
 });
@@ -2429,16 +2429,11 @@ test('CSV export uses filtered visible fleet records, neutralizes formula inject
   );
   const fleetTableContent = fs.readFileSync(fleetTablePath, 'utf-8');
 
-  // 1. Must export filteredDevices instead of raw devices
-  assert.ok(
-    fleetTableContent.includes('const rows = filteredDevices.map'),
-    'Must export filteredDevices so filter/search criteria are strictly respected'
-  );
-  assert.strictEqual(
-    fleetTableContent.includes('const rows = devices.map'),
-    false,
-    'Must not export unfiltered devices'
-  );
+  // Both rendering and CSV export use the same server-filtered page.
+  assert.ok(fleetTableContent.includes("availability: statusFilter === 'all' ? undefined : statusFilter"));
+  assert.ok(fleetTableContent.includes('currentPage?.devices ?? []'));
+  assert.ok(fleetTableContent.includes('devices.map((dev) =>'));
+  assert.ok(fleetTableContent.includes('const rows = devices.map'));
 
   // 2. Must use downloadable Blob and URL.createObjectURL rather than data: URI encodeURI
   assert.ok(
@@ -2475,11 +2470,11 @@ test('CSV export uses filtered visible fleet records, neutralizes formula inject
 
   // 4. Must clearly label the scope in button title and export filename
   assert.ok(
-    fleetTableContent.includes('Export Current Page (${filteredDevices.length} visible devices) to CSV'),
+    fleetTableContent.includes('Export Current Page (${devices.length} visible devices) to CSV'),
     'Button tooltip must clearly state scope and device count'
   );
   assert.ok(
-    fleetTableContent.includes('mango_devices_page_${pageIndex + 1}'),
+    fleetTableContent.includes('mango_devices_page_${exportedPageNumber}'),
     'Filename must explicitly indicate the page number'
   );
 

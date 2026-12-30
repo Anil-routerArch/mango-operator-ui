@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { axiosFms, axiosMdu } from '../client';
-import { protectedRetry } from '../protectedQueryPolicy';
+import { protectedEnabled, protectedRetry } from '../protectedQueryPolicy';
 import { normalizeSerial } from '../serial';
 import { getFmsCapabilities } from './capabilities';
 import {
@@ -236,7 +236,8 @@ export const useFleetFirmwareAge = (serials: readonly string[], enabled = true) 
   return useQuery({
     queryKey: ['fms', 'firmware-age', 'fleet', selected],
     queryFn: ({ signal }) => getFirmwareAgeBatch(selected, signal),
-    enabled: enabled && selected.length > 0 && !isFmsEndpointMissing(),
+    enabled: protectedEnabled(enabled && selected.length > 0 && !isFmsEndpointMissing()),
+    meta: { denialScope: 'query' },
     staleTime: 30_000,
     ...bootstrapQueryOptions,
   });

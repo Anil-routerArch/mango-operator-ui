@@ -287,7 +287,7 @@ export interface UnifiedFleetDevice {
   model: string;
   deviceGroup: 'ap' | 'switch' | 'olg' | string;
   deviceType: string;
-  connected: boolean;
+  connected?: boolean;
   sanity: number;
   ipAddress: string;
   macAddress?: string;
@@ -362,6 +362,7 @@ export interface PaginatedFleetResponse {
 }
 
 export interface FleetFetchOptions {
+  availability?: 'online' | 'offline' | 'unknown';
   pageIndex?: number;
   pageSize?: number;
   unassignedOnly?: boolean;

@@ -963,7 +963,7 @@ test('Fleet polling pauses after access is denied and resumes after Retry succee
     return accessDenied ? { status: 403, data: { message: 'Fleet access denied' } } : { data: fleetData };
   }, '/devices');
 
-  await until(() => assert.equal(queryClient.getQueryState(['paginated-fleet-devices', 0, 10, false])?.status, 'success'));
+  await until(() => assert.equal(queryClient.getQueryState(['paginated-fleet-devices', 0, 10, false, undefined])?.status, 'success'));
   assert.equal(pollingTimers.size, 1);
   accessDenied = true;
   await act(async () => { pollingTimers.values().next().value(); });
