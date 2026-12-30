@@ -60,6 +60,7 @@ async function boot(t, { token, role, mfa = false }) {
   const { ChakraProvider } = await import('@chakra-ui/react');
   const { QueryClientProvider } = await import('@tanstack/react-query');
   const { MemoryRouter } = await import('react-router-dom');
+  const { toaster } = await server.ssrLoadModule('/src/components/ui/toaster.tsx');
   const { default: theme } = await server.ssrLoadModule('/src/theme/index.ts');
   const clients = await server.ssrLoadModule('/src/api/client.ts');
   const { queryClient } = await server.ssrLoadModule('/src/api/queryClient.ts');
@@ -126,7 +127,7 @@ async function boot(t, { token, role, mfa = false }) {
   };
   const suggestions = () => [...window.document.querySelectorAll('[role="option"]')].map((node) => node.textContent);
   const exportButton = () => window.document.querySelector('[aria-label="Export devices table"]');
-  return { act, window, clients, queryClient, useAuthStore, signIn, render, until, search, suggestions, exportButton, reloads: () => reloads, queriesAtReload: () => queriesAtReload, unmount };
+  return { act, window, clients, toaster, hide: () => act(async () => root.render(null)), queryClient, useAuthStore, signIn, render, until, search, suggestions, exportButton, reloads: () => reloads, queriesAtReload: () => queriesAtReload, unmount };
 }
 
 test('logout replaces the application before restricted MFA login with identical fleet filters', async (t) => {
@@ -222,6 +223,9 @@ test('logout replaces the application before restricted MFA login with identical
   assert.deepEqual(operator.suggestions(), [operatorSerial]);
   assert.doesNotMatch(operator.window.document.body.textContent, /99 Devices|53494d000001/);
   assert.equal(operator.queryClient.getQueryData(fleetKey).totalCount, 1);
+  await t.test('firmware and command denials leave authorized fleet browsing available', async (testContext) => {
+    await verifyAuxiliaryDenials(testContext, operator);
+  });
   await t.test('ordinary search errors stay local and an active fleet denial clears protected data', async () => {
     await verifyActiveDenial(operator);
   });
@@ -293,4 +297,84 @@ async function verifyActiveDenial(app) {
   await app.until(() => app.exportButton()?.disabled === false);
   assert.equal(app.useAuthStore.getState().isAuthenticated, true);
   assert.equal(app.reloads(), 0);
+}
+
+
+async function verifyAuxiliaryDenials(t, app) {
+  const firmwareKey = ['fms', 'firmware-age', 'fleet', [operatorSerial]];
+  let firmwareRequests = 0;
+  let fleetRequests = 0;
+  let rebootRequests = 0;
+  let applyRequests = 0;
+  let denyFirmware = false;
+  const reboot = deferred();
+  app.clients.axiosFms.defaults.baseURL = 'http://fms.test/api/v1';
+  app.clients.axiosFms.defaults.adapter = async (config) => {
+    assert.equal(config.url, 'firmwareAge');
+    firmwareRequests++;
+    return denyFirmware ? reply(config, { ErrorDescription: 'Firmware access denied' }, 403) :
+      reply(config, { ages: [] });
+  };
+  app.clients.axiosMdu.defaults.adapter = async (config) => {
+    if (config.url === `devices/${operatorSerial}/reboot`) {
+      rebootRequests++;
+      await reboot.promise;
+      return reply(config, { ErrorDescription: 'Reboot permission denied' }, 403);
+    }
+    if (config.url === `devices/${operatorSerial}/configuration/apply-provisioned`) {
+      applyRequests++;
+      return reply(config, { ErrorDescription: 'Configuration apply permission denied' }, 403);
+    }
+    assert.equal(config.url, 'devices');
+    fleetRequests++;
+    return reply(config, fleet(operatorSerial, 1));
+  };
+
+  await app.hide();
+  await app.render();
+  await app.until(() => app.queryClient.getQueryState(firmwareKey)?.status === 'success');
+  denyFirmware = true;
+  const requestsBeforeDenial = fleetRequests;
+  await app.act(async () => { await app.queryClient.refetchQueries({ queryKey: firmwareKey }); });
+  assert.equal(app.queryClient.getQueryState(firmwareKey)?.status, 'error');
+  const firmwareQuery = app.queryClient.getQueryCache().find({ queryKey: firmwareKey });
+  assert.ok(firmwareQuery);
+  assert.equal(firmwareQuery.isDisabled(), true);
+  assert.equal(app.queryClient.getQueryData(firmwareKey), undefined);
+  assert.equal(fleetRequests, requestsBeforeDenial);
+  assert.equal(app.exportButton().disabled, false);
+
+  for (let i = 0; i < 2; i++) {
+    await app.act(async () => { await app.queryClient.refetchQueries({ queryKey: fleetKey }); });
+  }
+  await app.hide();
+  await app.render();
+  assert.equal(firmwareQuery.isDisabled(), true);
+  assert.equal(firmwareRequests, 2);
+  assert.equal(fleetRequests, requestsBeforeDenial + 2);
+  assert.equal(app.queryClient.getQueryData(fleetKey).totalCount, 1);
+
+  const toast = t.mock.method(app.toaster, 'create', () => {});
+  await app.act(async () => app.window.document.querySelector('[aria-label="Reboot device"]').click());
+  await app.until(() => rebootRequests === 1);
+  assert.equal(app.exportButton().disabled, false);
+  await app.act(async () => reboot.resolve());
+  await app.until(() => toast.mock.calls.some(({ arguments: [message] }) =>
+    message.title === 'Reboot Failed' && /Reboot permission denied/.test(message.description)));
+  assert.equal(rebootRequests, 1);
+  assert.equal(fleetRequests, requestsBeforeDenial + 2);
+  assert.equal(app.exportButton().disabled, false);
+
+  await app.act(async () => { await app.queryClient.refetchQueries({ queryKey: fleetKey }); });
+  assert.equal(fleetRequests, requestsBeforeDenial + 3);
+  assert.equal(app.queryClient.getQueryData(fleetKey).totalCount, 1);
+  assert.equal(app.exportButton().disabled, false);
+
+  await app.act(async () => app.window.document.querySelector('[aria-label="Apply provisioned configuration"]').click());
+  await app.until(() => toast.mock.calls.some(({ arguments: [message] }) =>
+    message.title === 'Configuration Apply Failed' && /Configuration apply permission denied/.test(message.description)));
+  assert.equal(applyRequests, 1);
+  assert.equal(fleetRequests, requestsBeforeDenial + 3);
+  assert.equal(app.queryClient.getQueryData(fleetKey).totalCount, 1);
+  assert.equal(app.exportButton().disabled, false);
 }

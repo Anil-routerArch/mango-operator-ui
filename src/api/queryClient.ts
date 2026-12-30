@@ -52,12 +52,13 @@ export const clearAuthenticatedQueryCache = (): void => {
 function clearCacheAfterResourceDenial(owner: Query<unknown, unknown, unknown>) {
   const cache = queryClient.getQueryCache();
   if (cache.get(owner.queryHash) !== owner) return;
-  notifyResourceDenial();
-
   notifyManager.batch(() => {
     // The query has already received its 403. Keep that error and discard any
     // previously authorized response from a background refetch.
     owner.setState({ data: undefined, dataUpdatedAt: 0, isInvalidated: true });
+    // Optional enrichment can have a separate permission from the primary resource.
+    if (owner.meta?.denialScope === 'query') return;
+    notifyResourceDenial();
     // Revalidation is a single pass. A persistent denial can update its own
     // error state without triggering another round of requests.
     if (denialRevalidations.has(owner)) return;
