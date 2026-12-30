@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { axiosFms, axiosMdu } from '../client';
+import { protectedRetry } from '../protectedQueryPolicy';
 import { normalizeSerial } from '../serial';
 import { getFmsCapabilities } from './capabilities';
 import {
@@ -225,8 +226,7 @@ export const dispatchDeviceFirmwareUpgrade = async ({
 
 // Expose the 503 immediately so the caller can show bootstrap progress while polling.
 const bootstrapQueryOptions = {
-  retry: (failureCount: number, error: unknown) =>
-    !isFmsBootstrapPendingError(error) && failureCount < 2,
+  retry: protectedRetry((failureCount, error) => failureCount < 2 && !isFmsBootstrapPendingError(error)),
   refetchInterval: ({ state }: { state: { error: unknown } }): number | false =>
     isFmsBootstrapPendingError(state.error) ? 5_000 : false,
 };

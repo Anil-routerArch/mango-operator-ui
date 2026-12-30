@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Combobox, Portal, Text, createListCollection } from '@chakra-ui/react';
-import { axiosProv, subscribeToResourceDenials } from '@/api/client';
+import { axiosProv } from '@/api/client';
+import { handleDirectResourceDenial, isForbidden, subscribeToResourceDenials } from '@/api/queryClient';
 import { getApiErrorMessage } from '@/api/errors';
 import { themeColors } from '@/theme';
 
@@ -37,6 +38,7 @@ export const DeviceSerialSearch = ({ onSelect }: { onSelect: (serial: string) =>
         }
       } catch (error) {
         if (!controller.signal.aborted) {
+          if (isForbidden(error)) handleDirectResourceDenial();
           setResult({ serialNumbers: [], error: getApiErrorMessage(error, 'Could not search device serial numbers.') });
         }
       }

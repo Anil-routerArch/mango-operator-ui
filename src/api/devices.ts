@@ -1,6 +1,9 @@
 import { useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { axiosProv, axiosGw, axiosMdu, getMduBaseUrl } from './client';
+import { isAuthorizationError, retryScopeRequest } from './errors';
+import { protectedEnabled, protectedRetry } from './protectedQueryPolicy';
+import { isForbidden, revalidateQueriesAfterDenial } from './queryClient';
 import { dispatchDeviceFirmwareUpgrade } from './fms/devices';
 import { normalizeSerial } from './serial';
 import type {
@@ -22,12 +25,66 @@ import type {
   ConfigurationOverride,
   DeviceCapabilitiesResponse,
   DeviceNote,
+  DeviceRules,
 } from '@/types/device';
 import { normalizePlatformDeviceType } from '@/types/device';
 import type { PropertyMapResponse, ScopedDevicesFilters, ScopedDevicesResponse } from './properties';
+import type { ModularConfigurationPayload } from './modularConfigurations';
 
 
 export { normalizeSerial } from './serial';
+
+export interface CreateInventoryDevicePayload {
+  serialNumber: string;
+  name: string;
+  deviceGroup: string;
+  deviceType: string;
+  devClass: string;
+  entity?: string;
+  venue?: string;
+  description?: string;
+  notes?: DeviceNote[];
+  deviceRules: DeviceRules;
+  doNotAllowOverrides: boolean;
+  createObjects?: { objects: [{ configuration: ModularConfigurationPayload }] };
+}
+
+const inventoryCreationQueryFamilies = [
+  'fleet-devices', 'paginated-fleet-devices', 'devices-controller-dashboard',
+  'scope-devices', 'scope-overview', 'property-portfolio', 'property-map',
+];
+
+export const useCreateInventoryDevice = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: CreateInventoryDevicePayload) => {
+      const { data } = await axiosProv.post<InventoryTagApiResponse>(
+        `inventory/${encodeURIComponent(payload.serialNumber)}`, payload,
+      );
+      return data;
+    },
+    onSuccess: (_, { serialNumber }) => {
+      for (const family of inventoryCreationQueryFamilies) {
+        void queryClient.invalidateQueries({ queryKey: [family] });
+      }
+      const serial = normalizeSerial(serialNumber);
+      const deviceQueryFamilies = [
+        'single-device-overview', 'single-device-detail', 'device-record', 'device-computed-config',
+      ];
+      void queryClient.invalidateQueries({
+        predicate: ({ queryKey: [family, cachedSerial] }) =>
+          deviceQueryFamilies.some((key) => key === family)
+          && typeof cachedSerial === 'string' && normalizeSerial(cachedSerial) === serial,
+      });
+    },
+    onError: (error) => {
+      if (isForbidden(error)) {
+        revalidateQueriesAfterDenial(queryClient, ({ queryKey: [prefix] }) =>
+          inventoryCreationQueryFamilies.some((family) => family === prefix));
+      }
+    },
+  });
+};
 
 /**
  * Normalizes and formats MAC with colons for display: e.g. "60:cf:84:f2:22:90"
@@ -101,7 +158,7 @@ export const getPaginatedFleetDevices = async (
 /**
  * Hook for paginated fleet devices with RBAC-scoping.
  */
-export const usePaginatedFleetDevices = (options?: FleetFetchOptions, enabled = true) => {
+export const usePaginatedFleetDevices = (options?: FleetFetchOptions) => {
   const unassignedOnly = Boolean(options?.unassignedOnly);
   const availability = options?.availability;
   return useQuery({
@@ -113,13 +170,10 @@ export const usePaginatedFleetDevices = (options?: FleetFetchOptions, enabled = 
       availability,
     ],
     queryFn: ({ signal }) => getPaginatedFleetDevices(options, signal),
-    enabled,
-    refetchInterval: 15000,
+    enabled: protectedEnabled(),
+    refetchInterval: 15_000,
     staleTime: 10000,
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[3] === unassignedOnly && previousQuery?.queryKey[4] === availability
-        ? previousData
-        : undefined,
+    retry: protectedRetry(),
   });
 };
 
@@ -592,8 +646,10 @@ export const useFleetDashboard = (options?: FleetFetchOptions) => {
   return useQuery({
     queryKey: ['fleet-dashboard-devices', options],
     queryFn: () => getFleetDevices(options),
+    enabled: protectedEnabled(),
     refetchInterval: 15000,
     staleTime: 10000,
+    retry: protectedRetry(),
   });
 };
 
@@ -823,8 +879,9 @@ export const useDeviceStatisticsFrames = (
   return useQuery({
     queryKey: ['device-stats-frames', serialNumber, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceStatisticsFrames(serialNumber, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber),
+    enabled: protectedEnabled(Boolean(serialNumber)),
     staleTime: 15000,
+    retry: protectedRetry(),
   });
 };
 
@@ -853,7 +910,8 @@ export const useDeviceHealthChecks = (
   return useQuery({
     queryKey: ['device-healthchecks', serialNumber, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceHealthChecks(serialNumber, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber) && enabled,
+    enabled: protectedEnabled(Boolean(serialNumber) && enabled),
+    retry: protectedRetry(),
     staleTime: 15000,
   });
 };
@@ -887,7 +945,8 @@ export const useDeviceCommands = (
   return useQuery({
     queryKey: ['device-commands', serialNumber, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceCommands(serialNumber, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber) && enabled,
+    enabled: protectedEnabled(Boolean(serialNumber) && enabled),
+    retry: protectedRetry(),
     staleTime: 15000,
   });
 };
@@ -919,7 +978,8 @@ export const useDeviceLogs = (
   return useQuery({
     queryKey: ['device-logs', serialNumber, logType, limit, startDate, endDate],
     queryFn: () => (serialNumber ? getDeviceLogs(serialNumber, logType, limit, startDate, endDate) : []),
-    enabled: Boolean(serialNumber) && enabled,
+    enabled: protectedEnabled(Boolean(serialNumber) && enabled),
+    retry: protectedRetry(),
     staleTime: 15000,
   });
 };
@@ -1224,12 +1284,14 @@ export const useDeviceLastStats = (serialNumber?: string | null) => {
           `devices/${clean}/statistics?lastOnly=true`,
         );
         return res.data;
-      } catch {
+      } catch (error) {
+        if (isAuthorizationError(error)) throw error;
         return null;
       }
     },
-    enabled: !!serialNumber,
+    enabled: protectedEnabled(Boolean(serialNumber)),
     refetchInterval: 30000,
+    retry: protectedRetry(),
   });
 };
 
@@ -1248,17 +1310,30 @@ export const useUnifiedFleetDevices = useFleetDashboard;
 export const useDeviceOverview = (serialNumber?: string | null) => {
   return useQuery<UnifiedFleetDevice | null>({
     queryKey: ['single-device-overview', serialNumber],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!serialNumber) return null;
       const clean = normalizeSerial(serialNumber);
 
-      const [tagRes, gwRes, statusRes, statsRes] = await Promise.allSettled([
-        axiosProv.get<InventoryTagApiResponse>(`inventory/${clean}?withExtendedInfo=true`),
-        axiosMdu.get<GatewayDeviceApiResponse>(`devices/${clean}`),
-        axiosMdu.get<DeviceWithStatusApiResponse>(`devices/${clean}/status`),
-        axiosMdu.get<{ data?: DeviceStatisticsPayload; raw?: DeviceStatisticsPayload }>(
-          `devices/${clean}/statistics?lastOnly=true`,
-        ),
+      const controller = new AbortController();
+      const config = { signal: AbortSignal.any([signal, controller.signal]) };
+      const settle = async <T,>(request: Promise<T>): Promise<PromiseSettledResult<T>> => {
+        try {
+          return { status: 'fulfilled', value: await request };
+        } catch (error) {
+          if (isAuthorizationError(error)) {
+            controller.abort();
+            throw error;
+          }
+          return { status: 'rejected', reason: error };
+        }
+      };
+      const [tagRes, gwRes, statusRes, statsRes] = await Promise.all([
+        settle(axiosProv.get<InventoryTagApiResponse>(`inventory/${clean}?withExtendedInfo=true`, config)),
+        settle(axiosMdu.get<GatewayDeviceApiResponse>(`devices/${clean}`, config)),
+        settle(axiosMdu.get<DeviceWithStatusApiResponse>(`devices/${clean}/status`, config)),
+        settle(axiosMdu.get<{ data?: DeviceStatisticsPayload; raw?: DeviceStatisticsPayload }>(
+          `devices/${clean}/statistics?lastOnly=true`, config,
+        )),
       ]);
 
       const tag = tagRes.status === 'fulfilled' ? tagRes.value.data : undefined;
@@ -1269,14 +1344,6 @@ export const useDeviceOverview = (serialNumber?: string | null) => {
       const rejections = [tagRes, gwRes, statusRes, statsRes]
         .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
         .map((r) => r.reason);
-
-      // If any core call returned 401 or 403 authorization error, throw immediately
-      const authError = rejections.find(
-        (err: any) => err?.response?.status === 401 || err?.response?.status === 403
-      );
-      if (authError) {
-        throw authError;
-      }
 
       // If neither inventory tag nor gateway device nor status record was found, throw the backend error
       if (!tag && !gw && !status) {
@@ -1399,8 +1466,9 @@ export const useDeviceOverview = (serialNumber?: string | null) => {
 
       return unified;
     },
-    enabled: !!serialNumber,
-    refetchInterval: 15000,
+    enabled: protectedEnabled(Boolean(serialNumber)),
+    retry: retryScopeRequest,
+    refetchInterval: 15_000,
   });
 };
 export const useDeviceComputedConfiguration = useComputedConfig;

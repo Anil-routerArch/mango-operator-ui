@@ -127,7 +127,9 @@ test('fleet availability is sent to MDU and switching filters drops previous-pag
       return { data: response };
     },
   };
-  new Function('exports', 'axiosMdu', 'useQuery', compiled)(exports, axiosMdu, (options) => options);
+  new Function('exports', 'axiosMdu', 'useQuery', 'protectedEnabled', 'protectedRetry', compiled)(
+    exports, axiosMdu, (options) => options, () => () => true, () => () => false,
+  );
   const all = exports.usePaginatedFleetDevices({ pageIndex: 1, unassignedOnly: true });
   const online = exports.usePaginatedFleetDevices({ availability: 'online', unassignedOnly: true });
   assert.equal(await online.queryFn({}), response);
@@ -136,11 +138,10 @@ test('fleet availability is sent to MDU and switching filters drops previous-pag
     signal: undefined,
     params: { pageIndex: 0, pageSize: 10, unassignedOnly: true, availability: 'online' },
   }]);
-  assert.equal(online.placeholderData(response, all), undefined);
-  const onlineNext = exports.usePaginatedFleetDevices({ pageIndex: 1, availability: 'online', unassignedOnly: true });
-  assert.equal(onlineNext.placeholderData(response, online), response);
+  assert.equal(online.placeholderData, undefined);
+  assert.notDeepEqual(online.queryKey, all.queryKey);
   const unknown = exports.usePaginatedFleetDevices({ availability: 'unknown', unassignedOnly: true });
-  assert.equal(unknown.placeholderData(response, online), undefined);
+  assert.notDeepEqual(unknown.queryKey, online.queryKey);
   await unknown.queryFn({});
   assert.equal(calls.at(-1).params.availability, 'unknown');
 

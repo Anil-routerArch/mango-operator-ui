@@ -233,8 +233,10 @@ async function verifyActiveDenial(app) {
   let fleetDenials = 0;
   const pendingSearch = deferred();
   let pendingSignal;
+  let fleetRevalidation;
   app.clients.axiosMdu.defaults.adapter = async (config) => {
     if (fleetStatus === 403) fleetDenials++;
+    if (fleetRevalidation) await fleetRevalidation.promise;
     return reply(config, fleetStatus === 200 ? fleet(operatorSerial, 10) : { ErrorDescription: 'Fleet access denied' }, fleetStatus);
   };
   app.clients.axiosProv.defaults.adapter = async (config) => {
@@ -275,14 +277,20 @@ async function verifyActiveDenial(app) {
   await app.search('535');
   await app.until(() => pendingSignal !== undefined);
   searchStatus = 403;
+  fleetRevalidation = deferred();
   await app.act(async () => {
-    await assert.rejects(app.clients.axiosProv.get('inventory/denied'));
+    await assert.rejects(app.queryClient.fetchQuery({
+      queryKey: ['inventory-denial-test'],
+      queryFn: () => app.clients.axiosProv.get('inventory/denied'),
+    }));
   });
   assert.equal(pendingSignal.aborted, true);
   searchStatus = 200;
   await app.act(async () => pendingSearch.resolve());
   assert.deepEqual(app.suggestions(), []);
   assert.equal(app.exportButton().disabled, true);
+  await app.act(async () => fleetRevalidation.resolve());
+  await app.until(() => app.exportButton()?.disabled === false);
   assert.equal(app.useAuthStore.getState().isAuthenticated, true);
   assert.equal(app.reloads(), 0);
 }

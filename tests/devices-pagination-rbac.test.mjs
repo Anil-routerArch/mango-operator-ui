@@ -122,7 +122,7 @@ test('DeviceFleetTable renders error and retry state on MDU failure instead of m
 
   // Verify pagination is disabled during error
   assert.ok(
-    content.includes('isDisabled={isLoading || isFetching || isError || needsPageCorrection || awaitingAuthorizedPage}'),
+    content.includes('isDisabled={isLoading || isFetching || isError || needsPageCorrection}'),
     'DevicePaginationControls must be disabled when isError is true'
   );
 });
@@ -1235,9 +1235,7 @@ test('RRM validation and serialization aligns strictly with OWPROV ValidRRM cont
     'pages',
     'Devices',
     'components',
-    'DeviceWorkspace',
-    'tabs',
-    'ConfigurationTab',
+    'common',
     'rrmHelper.ts'
   );
   assert.ok(fs.existsSync(rrmHelperPath), 'rrmHelper.ts must exist');
@@ -1270,9 +1268,7 @@ test('RRM validation and serialization aligns strictly with OWPROV ValidRRM cont
     'pages',
     'Devices',
     'components',
-    'DeviceWorkspace',
-    'tabs',
-    'ConfigurationTab',
+    'common',
     'RrmEditorField.tsx'
   );
 

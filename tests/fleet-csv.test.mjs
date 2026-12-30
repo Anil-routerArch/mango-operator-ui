@@ -90,7 +90,7 @@ test('fleet CSV waits for the selected page and exports its rows and page number
   await act(async () => window.document.querySelector('[title="Next page"]').click());
   await until(() => exportButton().disabled);
   assert.equal(useDevicesUiStore.getState().pageIndex, 1);
-  assert.match(window.document.body.textContent, /53494d000001/);
+  assert.doesNotMatch(window.document.body.textContent, /53494d000001/);
   await act(async () => exportButton().click());
   assert.deepEqual(downloads, []);
 
@@ -156,6 +156,6 @@ for (const { initial, remaining } of [
     if (rows) assert.match(window.document.body.textContent, new RegExp(`${remaining} Devices`));
     assert.equal((window.document.body.textContent.match(new RegExp(`fleet-${correctedPage}-\\d+`, 'g')) ?? []).length, rows);
     assert.equal(exportButton().disabled, rows === 0);
-    assert.deepEqual(requests, [initialPage, initialPage, initialPage, correctedPage]);
+    assert.deepEqual(requests, [initialPage, initialPage, initialPage, initialPage, correctedPage]);
   });
 }
