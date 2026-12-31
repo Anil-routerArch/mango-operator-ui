@@ -11,6 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Icon } from '@/components/icons/Icon';
 import { themeColors } from '@/theme';
 import { getDeviceInventoryTag, useUpdateDeviceTag } from '@/api/devices';
+import { getResourceErrorMessage, isTransientApiError } from '@/api/errors';
 import { protectedEnabled, protectedRetry } from '@/api/protectedQueryPolicy';
 import {
   getModularConfigurationById,
@@ -35,12 +36,6 @@ type RulesDraft = {
   rrm?: string;
   firmwareUpgrade?: 'inherit' | 'yes' | 'no';
   firmwareRCOnly?: boolean;
-};
-
-type PendingInventoryRules = {
-  serialNumber: string;
-  configId: string;
-  changes: NonNullable<InventoryTagApiResponse['deviceRules']>;
 };
 
 export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProps> = ({ device }) => {
@@ -102,11 +97,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
   }>();
   const latestSectionsState = sectionsDraft?.configKey === configKey ? sectionsDraft.sections : undefined;
   const [isSaving, setIsSaving] = useState(false);
-  const [pendingInventoryRules, setPendingInventoryRules] = useState<PendingInventoryRules>();
-  const pendingRules = pendingInventoryRules?.serialNumber === device.serialNumber &&
-    pendingInventoryRules.configId === activeConfigId ? pendingInventoryRules : undefined;
-  const editorDisabled = isSaving || Boolean(pendingRules);
-  const waitingForConfiguration = !pendingRules && hasExistingConfig && isConfigLoading;
+  const waitingForConfiguration = hasExistingConfig && isConfigLoading;
   const queryClient = useQueryClient();
   const updateMutation = useUpdateDeviceTag();
 
@@ -174,37 +165,12 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
   };
 
   const handleSave = async () => {
-    let inventoryAttempt = pendingRules;
     try {
       setIsSaving(true);
       const tag = await getDeviceInventoryTag(device.serialNumber);
       if ((tag.deviceConfiguration ?? '') !== activeConfigId) {
-        if (inventoryAttempt) {
-          inventoryAttempt = undefined;
-          setPendingInventoryRules(undefined);
-        }
         void queryClient.invalidateQueries({ queryKey: ['single-device-overview', device.serialNumber] });
         throw new Error('The attached configuration changed. Review the current configuration and save again.');
-      }
-
-      if (inventoryAttempt) {
-        const missingRules = Object.entries(inventoryAttempt.changes).filter(([rule, value]) =>
-          tag.deviceRules?.[rule as keyof PendingInventoryRules['changes']] !== value,
-        );
-        if (missingRules.length > 0) {
-          await updateMutation.mutateAsync({
-            serialNumber: device.serialNumber,
-            payload: {
-              name: tag.name || device.serialNumber,
-              devClass: tag.devClass || 'any',
-              deviceRules: { ...tag.deviceRules, ...Object.fromEntries(missingRules) },
-            },
-          });
-        }
-        setPendingInventoryRules(undefined);
-        await refreshAfterUnconfirmedSave(activeConfigId);
-        toaster.create({ title: 'Device Inventory Rules Saved', type: 'success' });
-        return;
       }
 
       const existing = activeConfigId ? await getModularConfigurationById(activeConfigId) : undefined;
@@ -232,16 +198,37 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
       };
       let savedConfigId: string;
       if (existing && await isExclusiveDeviceConfiguration(existing, tag.id)) {
-        await updateModularConfiguration(existing.id, {
-          deviceGroup,
-          configuration,
-          ...(inventoryUpdate.deviceRules && { deviceRules: { ...existing.deviceRules, ...ruleChanges } }),
-        });
+        try {
+          await updateModularConfiguration(existing.id, {
+            deviceGroup,
+            configuration,
+            ...(inventoryUpdate.deviceRules && { deviceRules: { ...existing.deviceRules, ...ruleChanges } }),
+          });
+        } catch (err: unknown) {
+          if (isTransientApiError(err)) {
+            // A lost response can leave the configuration committed in OWPROV.
+            void queryClient.invalidateQueries({ queryKey: ['modular-configuration-device', existing.id] });
+            void queryClient.invalidateQueries({ queryKey: ['device-computed-config', device.serialNumber] });
+          }
+          throw err;
+        }
+
         savedConfigId = existing.id;
         if (inventoryUpdate.deviceRules) {
-          inventoryAttempt = { serialNumber: device.serialNumber, configId: existing.id, changes: ruleChanges };
-          await updateMutation.mutateAsync({ serialNumber: device.serialNumber, payload: inventoryUpdate });
-          inventoryAttempt = undefined;
+          try {
+            await updateMutation.mutateAsync({ serialNumber: device.serialNumber, payload: inventoryUpdate });
+          } catch (err: unknown) {
+            setSectionsDraft(undefined);
+            setRulesDraft(undefined);
+            const reason = getResourceErrorMessage(err, 'OWPROV did not confirm the inventory update');
+            toaster.create({
+              title: 'Configuration Partially Saved',
+              description: `The device-specific configuration was saved. The inventory rules update could not be confirmed (${reason}). Review the current rules in the Main tab and reapply any changes that are still needed.`,
+              type: 'warning',
+            });
+            await refreshAfterUnconfirmedSave(existing.id);
+            return;
+          }
         }
       } else {
         const newConfiguration: ModularConfigurationPayload = {
@@ -295,21 +282,9 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
         type: 'success',
       });
     } catch (err: unknown) {
-      if (inventoryAttempt) {
-        setPendingInventoryRules(inventoryAttempt);
-        setSectionsDraft(undefined);
-        setRulesDraft(undefined);
-        toaster.create({
-          title: 'Configuration Partially Saved',
-          description: 'The configuration was saved. Updating the device inventory rules could not be confirmed. Retry the remaining rules.',
-          type: 'warning',
-        });
-        await refreshAfterUnconfirmedSave(inventoryAttempt.configId);
-        return;
-      }
       toaster.create({
         title: 'Save Failed',
-        description: err instanceof Error ? err.message : 'Could not save device configuration',
+        description: getResourceErrorMessage(err, 'Could not save device configuration'),
         type: 'error',
       });
     } finally {
@@ -342,7 +317,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
               _hover={{ bg: '#b91c1c' }}
               _active={{ bg: '#991b1b' }}
               onClick={handleDeleteConfig}
-              disabled={!hasExistingConfig || editorDisabled || updateMutation.isPending}
+              disabled={!hasExistingConfig || isSaving || updateMutation.isPending}
               title="Detach Device-Specific Configuration"
               aria-label="Detach Device-Specific Configuration"
             >
@@ -357,7 +332,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
                 value={rrm}
                 onChange={(value) => changeRules({ rrm: value })}
                 required
-                disabled={editorDisabled}
+                disabled={isSaving}
               />
             </Box>
 
@@ -369,7 +344,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
               <Box position="relative" width="120px">
                 <select
                   value={firmwareUpgrade}
-                  disabled={editorDisabled}
+                  disabled={isSaving}
                   onChange={(e) => changeRules({ firmwareUpgrade: e.target.value as RulesDraft['firmwareUpgrade'] })}
                   style={{
                     width: '100%',
@@ -415,7 +390,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
                 position="relative"
                 cursor="pointer"
                 transition="all 0.2s ease"
-                onClick={() => { if (!editorDisabled) changeRules({ firmwareRCOnly: !firmwareRCOnly }); }}
+                onClick={() => { if (!isSaving) changeRules({ firmwareRCOnly: !firmwareRCOnly }); }}
                 title={firmwareRCOnly ? 'Enabled' : 'Disabled'}
               >
                 <Box
@@ -490,7 +465,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
           <ConfigurationSectionsCard
             key={configKey}
             initialJson={initialJson}
-            disabled={editorDisabled}
+            disabled={isSaving}
             onStateChange={handleStateChange}
             platform={platform}
           />
@@ -498,11 +473,6 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
 
         {/* Save Bar */}
         <Flex justify="flex-end" pt={3} borderTop="1px solid" borderColor={themeColors.panel.divider}>
-          {pendingRules && (
-            <Button size="sm" variant="ghost" disabled={isSaving} onClick={() => setPendingInventoryRules(undefined)}>
-              Discard pending rules
-            </Button>
-          )}
           <Button
             size="sm"
             bg={themeColors.brand.primary}
@@ -514,7 +484,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
               isSaving ||
               updateMutation.isPending ||
               waitingForConfiguration ||
-              (!pendingRules && hasExistingConfig && isConfigError)
+              (hasExistingConfig && isConfigError)
             }
             gap={1.5}
             px={5}
@@ -524,7 +494,7 @@ export const DeviceSpecificConfigSubTab: React.FC<DeviceSpecificConfigSubTabProp
             ) : (
               <Icon name="check" size={14} />
             )}
-            {pendingRules ? 'Retry Device Rules' : waitingForConfiguration ? 'Loading Configuration...' : 'Save Configuration'}
+            {waitingForConfiguration ? 'Loading Configuration...' : 'Save Configuration'}
           </Button>
         </Flex>
       </VStack>

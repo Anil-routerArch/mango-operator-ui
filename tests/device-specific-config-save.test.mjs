@@ -4,6 +4,7 @@ import test from 'node:test';
 import { act, createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Window } from 'happy-dom';
+import { AxiosError } from 'axios';
 import { createSourceLoader } from './load-api-module.mjs';
 
 const require = createRequire(import.meta.url);
@@ -52,7 +53,6 @@ function setup({
   };
 
   let clickSave;
-  let retryRules;
   let editRrm;
   let editSections;
   const load = createSourceLoader({
@@ -74,10 +74,9 @@ function setup({
         Text: ({ children }) => children,
         VStack: ({ children }) => children,
         Spinner: () => null,
-        Button: ({ children, onClick }) => {
+        Button: ({ children, onClick, disabled }) => {
           if (Array.isArray(children) && children.includes('Save Configuration')) clickSave = onClick;
-          if (Array.isArray(children) && children.includes('Retry Device Rules')) retryRules = onClick;
-          return children;
+          return h('button', { onClick, disabled }, children);
         },
       },
       '@/theme': { themeColors: { text: {}, brand: {}, panel: {} } },
@@ -106,7 +105,6 @@ function setup({
   return {
     reads, writes, notifications, queryClient, view,
     save: () => clickSave(),
-    retry: () => retryRules(),
     editRrm: (value) => editRrm(value),
     editUnit: (name) => editSections(parseUCentralJsonToSectionsState({ unit: { name } })),
     readInventory: () => getDeviceInventoryTag(serialNumber),
@@ -286,57 +284,76 @@ test('successive saves reuse the config created by the first save', async (t) =>
   }), names);
 });
 
-test('an unconfirmed configuration update does not attempt the inventory rules write', async (t) => {
-  const editor = await mountEditor(t, { config: exclusive, writeError: new Error('Configuration timed out') });
+test('a timed-out configuration update refreshes the config without writing inventory rules', async (t) => {
+  const editor = await mountEditor(t, {
+    config: exclusive,
+    liveConfig: { ...exclusive },
+    onWrite(path, payload, tag, liveConfig) {
+      assert.equal(path, configPath);
+      Object.assign(liveConfig, payload, { modified: liveConfig.modified + 1 });
+      throw new AxiosError('timeout of 1000ms exceeded', 'ECONNABORTED');
+    },
+  });
   await act(async () => { editor.editRrm('no'); });
   await act(editor.save);
+
   assert.deepEqual(editor.writes.map(([path]) => path), [configPath]);
-  assert.deepEqual(editor.notifications.at(-1), {
+  assert.deepEqual(editor.notifications, [{
     title: 'Save Failed',
-    description: 'Configuration timed out',
+    description: 'Request timed out',
     type: 'error',
-  });
+  }]);
+  assert.equal(editor.queryClient.getQueryData(['modular-configuration-device', configId]).modified, 11);
 });
 
 for (const committedBeforeTimeout of [false, true]) {
-  test(`inventory retry reconciles a timeout with committed=${committedBeforeTimeout}`, async (t) => {
-    let inventoryWrites = 0;
+  test(`an inventory error leaves the configuration saved and the editor usable (committed=${committedBeforeTimeout})`, async (t) => {
+    const inventoryError = committedBeforeTimeout
+      ? new AxiosError('timeout of 1000ms exceeded', 'ECONNABORTED')
+      : new AxiosError('Request failed with status code 400', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 400,
+        data: { ErrorDescription: 'Invalid inventory rules' },
+      });
     const editor = await mountEditor(t, {
       config: exclusive,
       liveConfig: { ...exclusive },
+      refreshInventory: true,
       onWrite(path, payload, tag, liveConfig) {
         if (path === configPath) {
           Object.assign(liveConfig, payload, { modified: liveConfig.modified + 1 });
           return liveConfig;
         }
-        inventoryWrites += 1;
-        if (inventoryWrites > 1 || committedBeforeTimeout) tag.deviceRules = payload.deviceRules;
-        if (inventoryWrites === 1) {
-          tag.deviceRules = { ...tag.deviceRules, firmwareUpgrade: 'yes' };
-          throw new Error('Inventory timed out');
-        }
-        return tag;
+        if (committedBeforeTimeout) tag.deviceRules = payload.deviceRules;
+        throw inventoryError;
       },
     });
     await act(async () => { editor.editRrm('no'); });
-    const overviewKey = ['single-device-overview', serialNumber];
-    const initialConfigReadCount = editor.reads.filter((path) => path.startsWith(configPath)).length;
-    editor.queryClient.setQueryData(overviewKey, {});
+    const inventoryReads = editor.reads.filter((path) => path === inventoryPath).length;
     await act(editor.save);
 
     assert.deepEqual(editor.writes.map(([path]) => path), [configPath, inventoryPath]);
-    assert.equal(editor.notifications.at(-1).title, 'Configuration Partially Saved');
-    assert.equal(editor.queryClient.getQueryState(overviewKey).isInvalidated, true);
-    assert.ok(editor.reads.filter((path) => path.startsWith(configPath)).length >= initialConfigReadCount + 2);
-
-    await act(editor.retry);
-    assert.deepEqual(
-      editor.writes.map(([path]) => path),
-      committedBeforeTimeout ? [configPath, inventoryPath] : [configPath, inventoryPath, inventoryPath],
-    );
-    if (!committedBeforeTimeout) {
-      assert.deepEqual(editor.writes.at(-1)[1].deviceRules, { rrm: 'no', firmwareUpgrade: 'yes' });
-    }
-    assert.equal(editor.notifications.at(-1).title, 'Device Inventory Rules Saved');
+    assert.equal(editor.notifications.length, 1);
+    assert.equal(editor.notifications[0].title, 'Configuration Partially Saved');
+    assert.equal(editor.notifications[0].type, 'warning');
+    assert.match(editor.notifications[0].description, /Main tab/);
+    assert.match(editor.notifications[0].description,
+      committedBeforeTimeout ? /Request timed out/ : /Invalid inventory rules/);
+    assert.equal(editor.queryClient.getQueryData(['modular-configuration-device', configId]).deviceRules.rrm, 'no');
+    assert.equal(editor.queryClient.getQueryData(['single-device-overview', serialNumber]).deviceRules.rrm,
+      committedBeforeTimeout ? 'no' : 'inherit');
+    assert.ok(editor.reads.filter((path) => path === inventoryPath).length >= inventoryReads + 2);
+    const buttons = [...editor.host.querySelectorAll('button')];
+    assert.equal(buttons.find((button) => button.textContent === 'Save Configuration')?.disabled, false);
+    assert.ok(buttons.every((button) => !/retry|discard/i.test(button.textContent)));
   });
 }
+
+test('saving configuration and inventory rule changes shows one success message', async (t) => {
+  const editor = await mountEditor(t, { config: exclusive });
+  await act(async () => { editor.editRrm('no'); });
+  await act(editor.save);
+
+  assert.deepEqual(editor.writes.map(([path]) => path), [configPath, inventoryPath]);
+  assert.equal(editor.notifications.length, 1);
+  assert.equal(editor.notifications[0].title, 'Device Configuration Saved');
+});
